@@ -1,6 +1,7 @@
-import type { LogicDoc, NodeKind, TypeExpr, WireDraw, WireOp } from '../format.ts';
+import { clampDetail, detailOf } from '../detail.ts';
+import type { Detail, LogicDoc, NodeKind, TypeExpr, WireDraw, WireOp } from '../format.ts';
 import { parseEndpoint } from '../model.ts';
-import { compat, namesIn, type Compat } from '../types/compat.ts';
+import { compat, isAny, namesIn, type Compat } from '../types/compat.ts';
 import { effectiveScope, type EffNode, type EffScope, type Mark, type ViewMode } from './effective.ts';
 
 export type { Mark, ViewMode } from './effective.ts';
@@ -104,6 +105,8 @@ export interface ViewModel {
   /** Group that roots the view inside its scope; undefined at the scope top. */
   rootGroup?: string;
   mode: ViewMode;
+  /** The level shown (spec §4.7). Always set by buildView. */
+  detail?: Detail;
   nodes: ViewNode[];
   edges: ViewEdge[];
   breadcrumb: Crumb[];
@@ -153,13 +156,37 @@ export function resolvePath(doc: LogicDoc, path: ViewPath, mode: ViewMode = 'aft
 export interface BuildOptions {
   /** View edge ids to draw with connectors: wires the layout found hard to follow. */
   labelEdges?: ReadonlySet<string>;
+  /** The level to show; never above the file's own level, which is the default. */
+  detail?: Detail;
 }
+
+/** Where a wire end is drawn: on its own block, on the closed box that hides it, or on a boundary pin. */
+type EndAt = 'block' | 'box' | 'pin';
 
 export function buildView(doc: LogicDoc, path: ViewPath, mode: ViewMode = 'after', options: BuildOptions = {}): ViewModel {
   const resolved = resolvePath(doc, path, mode);
   const eff = effectiveScope(doc, resolved.scope, mode);
   const risks = openRiskRefs(doc);
   const riskKey = (id: string): string => (resolved.scope ? `${resolved.scope}/${id}` : id);
+  const detail = clampDetail(options.detail, detailOf(doc));
+
+  /**
+   * The handle a wire end uses where it is drawn: the one place that says which ports each level
+   * keeps (spec §4.2, §4.7).
+   * - On a block: the end's port, or `in`/`out` for a bare end (the block as a whole).
+   * - On a closed box: undefined at Flow and Full, where the box gets one port per outside
+   *   endpoint (see boxPort).
+   * - On a boundary pin: the outside port the pin names, or undefined for the whole block.
+   * At Story every end stands for the whole block, except a decision's branches on the decision.
+   */
+  function handleOf(n: EffNode | undefined, port: string | undefined, side: 'in' | 'out', at: EndAt): string | undefined {
+    if (detail === 'story') {
+      if (at === 'block' && side === 'out' && port !== undefined && n?.kind === 'decision') return port;
+      return at === 'pin' ? undefined : side;
+    }
+    if (at === 'block') return port ?? side;
+    return at === 'pin' ? port : undefined;
+  }
 
   // --- Visibility: open child groups breadth-first within the budget. -------------------------
   const kids = (parent: string | undefined): EffNode[] => eff.nodes.filter((n) => n.parent === parent);
@@ -168,7 +195,8 @@ export function buildView(doc: LogicDoc, path: ViewPath, mode: ViewMode = 'after
   const open = new Set<string>();
   const top = kids(resolved.rootGroup);
   let count = top.length;
-  const queue = top.filter(canOpen);
+  // At Story no group opens inline: each one is a view of its own.
+  const queue = detail === 'story' ? [] : top.filter(canOpen);
   while (queue.length) {
     const g = queue.shift()!;
     const children = kids(g.id);
@@ -219,6 +247,13 @@ export function buildView(doc: LogicDoc, path: ViewPath, mode: ViewMode = 'after
   const boxPorts = new Map<string, { inputs: Map<string, BoxPort>; outputs: Map<string, BoxPort> }>();
   const pins = new Map<string, ViewNode>();
   const edges = new Map<string, ViewEdge>();
+  /** Handles each wire end uses, per `node|side`, and whether only ghost wires use them. */
+  const used = new Map<string, Map<string, boolean>>();
+  const use = (node: string, side: 'in' | 'out', handle: string, ghost: boolean): void => {
+    const handles = used.get(`${node}|${side}`) ?? new Map<string, boolean>();
+    used.set(`${node}|${side}`, handles);
+    handles.set(handle, (handles.get(handle) ?? true) && ghost);
+  };
   // A wire that carries a type changed in Design mode is affected by that change.
   const changedTypes = new Set(
     doc.subject.mode === 'design' && mode === 'after'
@@ -244,9 +279,15 @@ export function buildView(doc: LogicDoc, path: ViewPath, mode: ViewMode = 'after
     const srcHandle = src.handle ?? boxPort(src.node, 'out', tgt, a, fromType, w.ghost);
     const tgtHandle = tgt.handle ?? boxPort(tgt.node, 'in', src, b, toType, w.ghost);
 
+    use(src.node, 'out', srcHandle, w.ghost);
+    use(tgt.node, 'in', tgtHandle, w.ghost);
+
     const key = `${src.node}:${srcHandle}->${tgt.node}:${tgtHandle}`;
+    // `any` fits everything and is shown as no type, so there is nothing to check.
     const result: Compat | 'none' =
-      w.ghost || fromType === undefined || toType === undefined ? 'none' : compat(fromType, toType, doc.types ?? {});
+      w.ghost || fromType === undefined || toType === undefined || isAny(fromType) || isAny(toType)
+        ? 'none'
+        : compat(fromType, toType, doc.types ?? {});
     const existing = edges.get(key);
     if (existing) {
       existing.wireIds.push(w.id);
@@ -278,7 +319,7 @@ export function buildView(doc: LogicDoc, path: ViewPath, mode: ViewMode = 'after
   function locate(end: { node: string; port?: string }, dir: 'in' | 'out'): { node: string; handle?: string } | undefined {
     const rep = representative(end.node);
     if (!rep) return undefined;
-    return rep.id === end.node ? { node: rep.id, handle: end.port ?? dir } : { node: rep.id };
+    return { node: rep.id, handle: handleOf(rep, end.port, dir, rep.id === end.node ? 'block' : 'box') };
   }
 
   function boxPort(
@@ -311,15 +352,16 @@ export function buildView(doc: LogicDoc, path: ViewPath, mode: ViewMode = 'after
     type: TypeExpr | undefined,
     ghost: boolean,
   ): { node: string; handle: string } {
-    const ref = end.port ? `${end.node}.${end.port}` : end.node;
+    const outside = eff.byId.get(end.node);
+    const named = handleOf(outside, end.port, side === 'left' ? 'out' : 'in', 'pin');
+    const ref = named ? `${end.node}.${named}` : end.node;
     const id = `pin:${side === 'left' ? 'in' : 'out'}:${ref}`;
     const existing = pins.get(id);
     if (existing) {
       existing.ghost = existing.ghost && ghost;
     } else {
-      const outside = eff.byId.get(end.node);
-      const label = `${outside?.label ?? end.node}${end.port ? ` · ${end.port}` : ''}`;
-      const port: ViewPort = { id: 'pin', label: end.port ?? '', type };
+      const label = `${outside?.label ?? end.node}${named ? ` · ${named}` : ''}`;
+      const port: ViewPort = { id: 'pin', label: named ?? '', type };
       pins.set(id, {
         id,
         type: 'pin',
@@ -334,6 +376,20 @@ export function buildView(doc: LogicDoc, path: ViewPath, mode: ViewMode = 'after
       });
     }
     return { node: id, handle: 'pin' };
+  }
+
+  /**
+   * The ports a node shows on one side: its declared ports that keep their own handle, and first
+   * an unlabeled `in` or `out` when a wire uses the block as a whole. A declared port with that id
+   * is reused rather than doubled, except at Story where the block's own handle has no name.
+   */
+  function portsOn(n: EffNode, side: 'in' | 'out', declared: ViewPort[]): ViewPort[] {
+    const bare = handleOf(n, undefined, side, 'block')!;
+    const own = declared.filter((p) => handleOf(n, p.id, side, 'block') === p.id);
+    if (detail !== 'story' && own.some((p) => p.id === bare)) return own;
+    const rest = own.filter((p) => p.id !== bare);
+    const ghost = used.get(`${n.id}|${side}`)?.get(bare);
+    return ghost === undefined ? rest : [{ id: bare, label: '', ghost: ghost || undefined }, ...rest];
   }
 
   // --- Nodes. ----------------------------------------------------------------------------------
@@ -375,25 +431,28 @@ export function buildView(doc: LogicDoc, path: ViewPath, mode: ViewMode = 'after
       see: n.node.see,
       note: n.node.note,
     };
-    if (n.kind === 'state') {
+    if (n.kind === 'state' && detail !== 'story') {
       const t = n.node.valueType;
       base.inputs = [{ id: 'in', label: '', type: t }];
       base.outputs = [{ id: 'out', label: '', type: t }];
+    } else if (n.kind === 'state') {
+      base.inputs = portsOn(n, 'in', []);
+      base.outputs = portsOn(n, 'out', []);
     } else if (isBox) {
       const declared = n.node.explored === false;
       const synth = boxPorts.get(n.id);
       const synthIn = [...(synth?.inputs.values() ?? [])].map(toViewPort);
       const synthOut = [...(synth?.outputs.values() ?? [])].map(toViewPort);
-      base.inputs = declared ? [...portList(n.inputs, n.ghostInputs), ...synthIn] : synthIn;
-      base.outputs = declared ? [...portList(n.outputs, n.ghostOutputs), ...synthOut] : synthOut;
+      base.inputs = [...portsOn(n, 'in', declared ? portList(n.inputs, n.ghostInputs) : []), ...synthIn];
+      base.outputs = [...portsOn(n, 'out', declared ? portList(n.outputs, n.ghostOutputs) : []), ...synthOut];
       base.unexplored = declared;
       base.enterable = true;
       const inner = descendantsOf(eff, n.id);
       base.innerChanges = inner.some((d) => d.mark !== undefined);
       base.innerRisk = inner.some((d) => risks.has(riskKey(d.id)));
     } else {
-      base.inputs = portList(n.inputs, n.ghostInputs);
-      base.outputs = portList(n.outputs, n.ghostOutputs);
+      base.inputs = portsOn(n, 'in', portList(n.inputs, n.ghostInputs));
+      base.outputs = portsOn(n, 'out', portList(n.outputs, n.ghostOutputs));
       if (n.kind === 'pin') base.pinSide = Object.keys(n.outputs).length ? 'left' : 'right';
       if (n.kind === 'instance') {
         const type = n.node.of ? doc.blockTypes?.[n.node.of] : undefined;
@@ -406,11 +465,20 @@ export function buildView(doc: LogicDoc, path: ViewPath, mode: ViewMode = 'after
   nodes.push(...pins.values());
   const drawn = withConnectors(nodes, [...edges.values()], options.labelEdges ?? new Set());
 
+  // Types are shown only at Full, and `any` is shown as no type at every level.
+  const hidden = (t: TypeExpr | undefined): boolean => t !== undefined && (detail !== 'full' || isAny(t));
+  for (const n of drawn.nodes) for (const p of [...n.inputs, ...n.outputs]) if (hidden(p.type)) p.type = undefined;
+  for (const e of drawn.edges) {
+    if (hidden(e.type)) e.type = undefined;
+    if (detail !== 'full') e.compat = 'none';
+  }
+
   return {
     path: resolved.path,
     scope: resolved.scope,
     rootGroup: resolved.rootGroup,
     mode,
+    detail,
     nodes: drawn.nodes,
     edges: drawn.edges,
     breadcrumb: breadcrumb(doc, resolved.path, mode),

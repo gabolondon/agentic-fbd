@@ -59,6 +59,16 @@ describe('layoutView', () => {
     });
   }
 
+  for (const [name, doc] of [
+    ['design', design],
+    ['understand', understand],
+  ] as const) {
+    it(`lays out ${name} at Story without overlaps`, async () => {
+      const view = buildView(doc, [], 'after', { detail: 'story' });
+      assertSane(view, await layoutView(view));
+    });
+  }
+
   it('puts left boundary pins before right ones', async () => {
     const view = buildView(design, ['other-vaccines'], 'after');
     const layout = await layoutView(view);
