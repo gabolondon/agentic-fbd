@@ -60,6 +60,15 @@ export function namesIn(expr: TypeExpr): string[] {
   return [...out];
 }
 
+/** True only when the whole expression is `any`, not when it merely contains it. */
+export function isAny(expr: TypeExpr): boolean {
+  return isAnyNode(parseType(expr));
+}
+
+function isAnyNode(t: TypeNode): boolean {
+  return t.k === 'prim' && t.name === 'any';
+}
+
 class Resolver {
   private cache = new Map<string, TypeNode | null>();
   constructor(private types: TypeTable) {}
@@ -93,6 +102,11 @@ function check(s: TypeNode, t: TypeNode, env: Resolver, depth: number): Compat {
   if (depth > MAX_DEPTH) return 'unknown';
   if (s.k === 'unknown' || t.k === 'unknown') return 'unknown';
   const next = depth + 1;
+
+  // `any` fits both ways, before names are resolved or optionality demotes it.
+  if (isAnyNode(s) || isAnyNode(t)) return 'ok';
+  if (t.k === 'opt' && isAnyNode(t.of)) return 'ok';
+  if (s.k === 'opt' && isAnyNode(s.of)) return 'ok';
 
   // Optionality: T -> T? is fine; T? -> T may be missing.
   if (t.k === 'opt') return check(s.k === 'opt' ? s.of : s, t.of, env, next);

@@ -22,7 +22,7 @@ pipeline.
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `$schema` | string | No | An editor hint. Point it at `logic.schema.json` to get completion. |
-| `version` | `"0.1"` | Yes | The format version. |
+| `version` | `"0.1"` or `"0.2"` | Yes | The format version. |
 | `subject` | object | Yes | What the diagram is about (table below). |
 | `types` | object | No | Named types that travel on wires. See [Types](#types-and-typeinfo). |
 | `typeInfo` | object | No | What a named type means and where it lives in code. |
@@ -41,6 +41,7 @@ The `subject` object:
 | `scope` | string | No | The part of the system the diagram covers. |
 | `mode` | `"understand"` or `"design"` | Yes | `understand` explains code that exists. `design` proposes a change. |
 | `focus` | string | No | The id of a root-level group or instance the viewer opens on. |
+| `detail` | `"story"`, `"flow"` or `"full"` | No | How much the diagram shows. A file without it is `full`, as every `0.1` file is. |
 
 An `id` is any non-empty string without `.`, `/` or whitespace. Ids of nodes, wires, block types
 and risks share one namespace per file, so two of them cannot have the same id. Each block type

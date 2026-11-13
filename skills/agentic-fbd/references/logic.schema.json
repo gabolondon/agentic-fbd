@@ -16,7 +16,10 @@
       "type": "string"
     },
     "version": {
-      "const": "0.1"
+      "enum": [
+        "0.1",
+        "0.2"
+      ]
     },
     "subject": {
       "$ref": "#/$defs/subject"
@@ -183,6 +186,14 @@
         },
         "focus": {
           "$ref": "#/$defs/id"
+        },
+        "detail": {
+          "description": "How much the diagram shows: story (what happens), flow (how it works) or full (what data moves). Absent means full.",
+          "enum": [
+            "story",
+            "flow",
+            "full"
+          ]
         }
       }
     },

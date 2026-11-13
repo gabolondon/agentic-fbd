@@ -147,6 +147,9 @@ export interface Risk {
 
 export type Mode = 'understand' | 'design';
 
+/** How much a diagram shows: what happens, how it works, or what data moves. Absent means full. */
+export type Detail = 'story' | 'flow' | 'full';
+
 export interface Subject {
   id: string;
   title: string;
@@ -154,6 +157,7 @@ export interface Subject {
   scope?: string;
   mode: Mode;
   focus?: string;
+  detail?: Detail;
 }
 
 export interface LogicDoc {

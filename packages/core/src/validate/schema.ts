@@ -65,7 +65,9 @@ function schemaHint(e: ErrorObject): string | undefined {
       if (field === 'subject') return `add ${SUBJECT_SHAPE}`;
       return `add "${field}": [] at the top level`;
     }
+    // `version` is an enum since 0.2 was added; keep the hint either way.
     case 'const':
+    case 'enum':
       return e.instancePath === '/version' ? 'set "version": "0.1"' : undefined;
     case 'type':
       return e.instancePath === '/subject' ? `make it an object: ${SUBJECT_SHAPE}` : undefined;

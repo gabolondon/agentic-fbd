@@ -12,9 +12,10 @@ export type TypeNode =
   | { k: 'union'; options: TypeNode[] }
   | { k: 'unknown'; raw: string };
 
-export type Primitive = 'string' | 'number' | 'boolean' | 'null';
+// `any` fits every type: a story branch, or a port whose type is not worth naming.
+export type Primitive = 'string' | 'number' | 'boolean' | 'null' | 'any';
 
-const PRIMITIVES = new Set<string>(['string', 'number', 'boolean', 'null']);
+const PRIMITIVES = new Set<string>(['string', 'number', 'boolean', 'null', 'any']);
 const IDENT = /^[A-Za-z_$][\w$]*$/;
 
 export function parseType(expr: TypeExpr): TypeNode {
