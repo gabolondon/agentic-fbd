@@ -1,4 +1,4 @@
-export const FORMAT_VERSION = '0.1';
+export const FORMAT_VERSION = '0.2';
 
 export type * from './format.ts';
 export { logicSchema } from './schema.ts';

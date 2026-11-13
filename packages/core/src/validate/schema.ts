@@ -53,7 +53,7 @@ const TOP_LEVEL_HOME: Record<string, string> = {
 function schemaHint(e: ErrorObject): string | undefined {
   const params = e.params as Record<string, string>;
   if (e.instancePath === '' && e.keyword === 'type') {
-    return 'the file must be one JSON object: { "version": "0.1", "subject": {...}, "nodes": [], "wires": [] }';
+    return 'the file must be one JSON object: { "version": "0.2", "subject": {...}, "nodes": [], "wires": [] }';
   }
   switch (e.keyword) {
     case 'additionalProperties':
@@ -61,14 +61,14 @@ function schemaHint(e: ErrorObject): string | undefined {
     case 'required': {
       const field = params.missingProperty!;
       if (e.instancePath !== '') return `add "${field}" to "${e.instancePath}"`;
-      if (field === 'version') return 'set "version": "0.1"';
+      if (field === 'version') return 'set "version": "0.2"';
       if (field === 'subject') return `add ${SUBJECT_SHAPE}`;
       return `add "${field}": [] at the top level`;
     }
     // `version` is an enum since 0.2 was added; keep the hint either way.
     case 'const':
     case 'enum':
-      return e.instancePath === '/version' ? 'set "version": "0.1"' : undefined;
+      return e.instancePath === '/version' ? 'set "version": "0.2"' : undefined;
     case 'type':
       return e.instancePath === '/subject' ? `make it an object: ${SUBJECT_SHAPE}` : undefined;
     default:

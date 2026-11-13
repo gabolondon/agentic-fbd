@@ -7,7 +7,7 @@ const GROUP_THRESHOLD = 10;
 const EXAMPLES_PER_GROUP = 3;
 
 /** Root causes first: a parse or schema error hides everything after it, a missing node causes the wire errors that point at it. */
-const CODE_ORDER = ['json', 'read', 'schema', 'duplicate-id', 'unknown-node', 'missing-port', 'unknown-port', 'unwired-block'];
+const CODE_ORDER = ['json', 'read', 'schema', 'duplicate-id', 'unknown-node', 'missing-port', 'wire-on-explored-group', 'unknown-port', 'unwired-block'];
 const LEVEL_ORDER = ['error', 'warning', 'notice'];
 
 export function formatReport(report: FileReport): string[] {

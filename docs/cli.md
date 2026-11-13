@@ -191,9 +191,10 @@ FAIL broken.logic.json: 1 error
 With 10 issues or fewer, `validate` prints one line per issue, as above. With more, it groups
 them by code so you fix the cause and not every line. The groups come in this order: errors
 first, then warnings, then notices. Among errors, the ones that cause others come first
-(`json`, `read`, `schema`, `duplicate-id`, `unknown-node`, `missing-port`, `unknown-port`), then
-the rest, the largest group first. Among warnings, `unwired-block` comes first. Each group shows a
-header with its count, the first three issues with their `fix:` line, and how many were left out.
+(`json`, `read`, `schema`, `duplicate-id`, `unknown-node`, `missing-port`,
+`wire-on-explored-group`, `unknown-port`), then the rest, the largest group first. Among warnings,
+`unwired-block` comes first. Each group shows a header with its count, the first three issues with
+their `fix:` line, and how many were left out.
 `--json` is not grouped: it always lists every issue.
 
 Here a wire ends at `pars`, a typo for `parse`, 40 times, and 30 more wires start at `parse`
@@ -396,6 +397,7 @@ Levels:
 | `ports-on-explored-group` | A group declares ports but is not marked `explored: false`. | Mark it `explored: false`, or remove the ports. Only unexplored groups declare ports. |
 | `unknown-node` | A wire end names a node that does not exist (in a block type body, that body is searched). | Fix the id in `from` or `to`, or add the node. |
 | `missing-port` | A wire end names a node with no port, and the node is not a `state`. Only states can be referenced by id alone. | Write `node.port`. |
+| `wire-on-explored-group` | A wire end names a group that has children by its id alone, at any detail level. | Wire it to the child that really sends or receives. The `fix:` line lists the children. |
 | `state-port` | A wire end writes `state.port`. States have no ports. | Use the state's id alone. |
 | `unknown-port` | A wire end names a port that the node does not have. The message lists the ports it does have. | Fix the port name, or declare the port on the node. |
 | `type-mismatch` | A wire connects two types of different shape, for example `string` into a number. | Fix the type on one side, or change the wiring. If one side is a named type, check its definition in `types`. |
@@ -428,6 +430,10 @@ appear with `--check-code`.
 | `similar-store` | A new state (`change: "new"`) holds the same type as an existing state. | If it holds the same data, reuse the existing state. If not, ignore the notice. |
 | `before-unused` | A node has `before` but is not marked `change: "modified"`, so `before` is ignored. | Set `change` to `modified`, or remove `before`. |
 | `undefined-type` | A type name is used but is not in `types`. It is treated as opaque, so wires using it are not checked in depth. | Define the type in `types`, or ignore the notice if opaque is intended. |
+| `untyped-port` | In a `full` file, some ports are typed `any`. The message lists them as `node.port`. | Replace `any` with the type each port really carries. |
+| `too-many-blocks` | In a `story` file, one level has more than 12 blocks (pins excluded). The `path` is the group id, or empty for the top level. | Move related blocks into an unexplored group. |
+| `above-detail` | A `story` file holds `types`, `typeInfo`, `blockTypes`, `inputs`, or `outputs` on a block that is not a decision. | Remove it, or raise `subject.detail` to `flow`. |
+| `missing-code` | In a `story` file, some `function`, `group` or `external` blocks have neither `code` nor `ref`. | Add `code` (a file) or `ref` (a folder) to each. |
 
 ## Using `validate` in CI
 

@@ -1,4 +1,5 @@
-import type { LogicDoc, LogicNode, TypeExpr, Wire } from '../format.ts';
+import { detailOf } from '../detail.ts';
+import type { Detail, LogicDoc, LogicNode, TypeExpr, Wire } from '../format.ts';
 import {
   bodyScope,
   childrenOf,
@@ -11,6 +12,7 @@ import {
 } from '../model.ts';
 import { compat, undefinedNames } from '../types/compat.ts';
 import { parseType, typeToString } from '../types/parse.ts';
+import { checkDetail, listIds } from './detail.ts';
 import type { Issue } from './issues.ts';
 import { closestIds } from './similar.ts';
 
@@ -20,26 +22,28 @@ export function checkIntegrity(doc: LogicDoc): Issue[] {
   const types = doc.types ?? {};
   const blockTypes = doc.blockTypes ?? {};
   const root = rootScope(doc);
+  const detail = detailOf(doc);
 
   checkRootIds(doc, issues);
-  checkScope(doc, root, issues);
+  checkScope(doc, root, detail, issues);
   checkWiring(root, issues);
 
   for (const [name, type] of Object.entries(blockTypes)) {
     const body = bodyScope(name, type);
     if (!body) continue;
     checkUnique(body.nodes, body.wires, `blockTypes/${name}/body`, issues);
-    checkScope(doc, body, issues);
+    checkScope(doc, body, detail, issues);
     checkPins(name, type.inputs, type.outputs, body, issues);
   }
 
   checkBodyCycles(doc, issues);
   checkRisks(doc, root, issues);
   checkFocus(doc, root, issues);
-  checkTypeNames(doc, types, issues);
+  if (detail !== 'story') checkTypeNames(doc, types, issues);
   checkTypeInfo(doc, types, issues);
-  checkStores(doc, issues);
-  checkExplanations(doc, issues);
+  checkStores(doc, detail, issues);
+  checkExplanations(doc, detail, issues);
+  issues.push(...checkDetail(doc));
   return issues;
 }
 
@@ -50,7 +54,7 @@ function checkTypeInfo(doc: LogicDoc, types: Record<string, TypeExpr>, issues: I
 }
 
 /** Each state should say where its data lives; a new state should not copy an existing one. */
-function checkStores(doc: LogicDoc, issues: Issue[]): void {
+function checkStores(doc: LogicDoc, detail: Detail, issues: Issue[]): void {
   const noStore: string[] = [];
   const visit = (nodes: LogicNode[], prefix: string): void => {
     const states = nodes.filter((n) => n.kind === 'state');
@@ -71,20 +75,23 @@ function checkStores(doc: LogicDoc, issues: Issue[]): void {
   };
   visit(doc.nodes, '');
   for (const [name, type] of Object.entries(doc.blockTypes ?? {})) visit(type.body?.nodes ?? [], `${name}/`);
-  if (noStore.length) {
-    issues.push({ level: 'notice', code: 'missing-store', path: noStore[0]!, message: `${noStore.length} state(s) have no "store" (where the data lives): ${listIds(noStore)}` });
+  // A story says what happens, not where data lives.
+  if (noStore.length && detail !== 'story') {
+    issues.push({
+      level: 'notice',
+      code: 'missing-store',
+      path: noStore[0]!,
+      message: `${noStore.length} state(s) have no "store" (where the data lives): ${listIds(noStore)}`,
+      hint: 'add "store" to each state: where the data lives and how long it lasts',
+    });
   }
-}
-
-function listIds(ids: string[]): string {
-  return ids.length > 6 ? `${ids.slice(0, 6).join(', ')} and ${ids.length - 6} more` : ids.join(', ');
 }
 
 /** Kinds whose inner workings deserve a step-by-step `logic` guide. */
 const NEEDS_LOGIC = new Set(['function', 'decision']);
 
 /** The reader relies on desc/logic to understand each block; report what is missing. */
-function checkExplanations(doc: LogicDoc, issues: Issue[]): void {
+function checkExplanations(doc: LogicDoc, detail: Detail, issues: Issue[]): void {
   const noDesc: string[] = [];
   const noLogic: string[] = [];
   const visit = (nodes: LogicNode[], prefix: string): void => {
@@ -104,8 +111,15 @@ function checkExplanations(doc: LogicDoc, issues: Issue[]): void {
   if (noDesc.length) {
     issues.push({ level: 'notice', code: 'missing-desc', path: noDesc[0]!, message: `${noDesc.length} block(s) have no "desc" (what it does): ${list(noDesc)}` });
   }
-  if (noLogic.length) {
-    issues.push({ level: 'notice', code: 'missing-logic', path: noLogic[0]!, message: `${noLogic.length} block(s) have no "logic" guide (how it works): ${list(noLogic)}` });
+  // A story stops at what each block does; how it works starts at flow.
+  if (noLogic.length && detail !== 'story') {
+    issues.push({
+      level: 'notice',
+      code: 'missing-logic',
+      path: noLogic[0]!,
+      message: `${noLogic.length} block(s) have no "logic" guide (how it works): ${list(noLogic)}`,
+      hint: 'add "logic" to each: the steps it takes, in order',
+    });
   }
 }
 
@@ -173,10 +187,10 @@ function where(scope: Scope, id: string): string {
   return scope.name ? `${scope.name}/${id}` : id;
 }
 
-function checkScope(doc: LogicDoc, scope: Scope, issues: Issue[]): void {
+function checkScope(doc: LogicDoc, scope: Scope, detail: Detail, issues: Issue[]): void {
   for (const node of scope.nodes) checkNode(doc, scope, node, issues);
   checkParentCycles(scope, issues);
-  for (const wire of scope.wires) checkWire(doc, scope, wire, issues);
+  for (const wire of scope.wires) checkWire(doc, scope, wire, detail, issues);
 }
 
 function checkNode(doc: LogicDoc, scope: Scope, node: LogicNode, issues: Issue[]): void {
@@ -237,40 +251,45 @@ function checkParentCycles(scope: Scope, issues: Issue[]): void {
   }
 }
 
-function checkWire(doc: LogicDoc, scope: Scope, wire: Wire, issues: Issue[]): void {
+function checkWire(doc: LogicDoc, scope: Scope, wire: Wire, detail: Detail, issues: Issue[]): void {
   const at = where(scope, wire.id);
   const removed = wire.change === 'removed';
-  const from = resolveEnd(doc, scope, wire.from, 'outputs', removed, at, 'from', issues);
-  const to = resolveEnd(doc, scope, wire.to, 'inputs', removed, at, 'to', issues);
-  if (wire.before?.from) resolveEnd(doc, scope, wire.before.from, 'outputs', true, at, 'before.from', issues);
-  if (wire.before?.to) resolveEnd(doc, scope, wire.before.to, 'inputs', true, at, 'before.to', issues);
+  const ctx: EndContext = { doc, scope, detail, at, issues };
+  const from = resolveEnd(ctx, wire.from, 'outputs', removed, 'from');
+  const to = resolveEnd(ctx, wire.to, 'inputs', removed, 'to');
+  if (wire.before?.from) resolveEnd(ctx, wire.before.from, 'outputs', true, 'before.from');
+  if (wire.before?.to) resolveEnd(ctx, wire.before.to, 'inputs', true, 'before.to');
 
-  if (!from || !to || removed) return;
+  // A story has no types to check; a bare end (story or flow) has no type either.
+  if (!from || !to || removed || detail === 'story') return;
   if (from.type === undefined || to.type === undefined) return;
   const result = compat(from.type, to.type, doc.types ?? {});
   const shown = `${typeToString(parseType(from.type))} -> ${typeToString(parseType(to.type))}`;
   if (result === 'error') {
-    err(issues, 'type-mismatch', at, `wire "${at}" (${wire.from} -> ${wire.to}) connects incompatible types: ${shown}`);
+    err(issues, 'type-mismatch', at, `wire "${at}" (${wire.from} -> ${wire.to}) connects incompatible types: ${shown}`, 'change the type on one side, or wire it to a port whose type fits');
   } else if (result === 'warning') {
     issues.push({
       level: 'warning',
       code: 'type-meaning',
       path: at,
       message: `wire "${at}" (${wire.from} -> ${wire.to}) fits by shape but the types differ in meaning: ${shown}`,
+      hint: 'use the same named type on both ends if they mean the same thing, otherwise rewire',
     });
   }
 }
 
-function resolveEnd(
-  doc: LogicDoc,
-  scope: Scope,
-  ref: string,
-  side: Side,
-  withBefore: boolean,
-  at: string,
-  field: string,
-  issues: Issue[],
-): { type: TypeExpr | undefined } | null {
+/** What every end of one wire is checked against. */
+interface EndContext {
+  doc: LogicDoc;
+  scope: Scope;
+  detail: Detail;
+  /** The wire's id, with its blockType when inside a body. */
+  at: string;
+  issues: Issue[];
+}
+
+function resolveEnd(ctx: EndContext, ref: string, side: Side, withBefore: boolean, field: string): { type: TypeExpr | undefined } | null {
+  const { doc, scope, detail, at, issues } = ctx;
   const end = parseEndpoint(ref);
   const node = scope.byId.get(end.node);
   if (!node) {
@@ -282,6 +301,15 @@ function resolveEnd(
     return null;
   }
   if (end.port === undefined) {
+    const children = node.kind === 'group' ? childrenOf(scope, node.id) : [];
+    if (children.length) {
+      // At every level: a wire reaches an explored group through the child that does the work.
+      const hint = `wire it to the child that sends or receives: ${listIds(children.map((c) => c.id))}`;
+      err(issues, 'wire-on-explored-group', at, `wire "${at}" ${field} "${ref}": group "${node.id}" has children; a wire ends on one of them, not on the group`, hint);
+      return null;
+    }
+    // Story and flow join blocks as a whole; a bare end carries no type.
+    if (node.kind !== 'state' && detail !== 'full') return { type: undefined };
     if (node.kind !== 'state') {
       const known = Object.keys(portsOf(doc, node, side, withBefore));
       const hint = known.length ? `use "${node.id}.<port>"; ${side} of ${node.id}: ${known.join(', ')}` : `declare "${side}" on ${node.id}, then use "${node.id}.<port>"`;
@@ -401,6 +429,7 @@ function checkTypeNames(doc: LogicDoc, types: Record<string, TypeExpr>, issues: 
       code: 'undefined-type',
       path: `types/${name}`,
       message: `type "${name}" is not defined in "types"; it is treated as opaque`,
+      hint: `add "${name}" to "types", or use a built-in type`,
     });
   }
 }

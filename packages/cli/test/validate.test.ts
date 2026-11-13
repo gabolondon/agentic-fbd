@@ -215,9 +215,9 @@ describe('agentic-fbd validate — fix hints', () => {
     expect(issues.find((i) => i.message.includes('"title"'))!.hint).toBe('move it to "subject.title"');
     expect(issues.every((i) => i.hint === undefined || typeof i.hint === 'string')).toBe(true);
     // Issues that carry no hint must not have the key at all (not null, not "").
-    // The fixture's blocks are deliberately unwired; unwired-block always carries a hint.
+    // missing-desc carries no hint, and the fixture's blocks have no desc.
     const all: { code: string }[] = JSON.parse((await cli('validate', join(codeRepo, 'logic/check.logic.json'), '--check-code', codeRepo, '--json')).out).issues;
-    const none = all.filter((i) => i.code !== 'unwired-block');
+    const none = all.filter((i) => i.code === 'missing-desc');
     expect(none.length).toBeGreaterThan(0);
     for (const issue of none) expect(Object.keys(issue)).not.toContain('hint');
   });

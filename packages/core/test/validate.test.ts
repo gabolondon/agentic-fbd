@@ -188,9 +188,9 @@ describe('schema hints', () => {
   });
 
   it('hints the version', () => {
-    expect(hintFor({ ...base, version: '1.0' }, '/version')).toBe('set "version": "0.1"');
+    expect(hintFor({ ...base, version: '1.0' }, '/version')).toBe('set "version": "0.2"');
     const { version: _version, ...noVersion } = base;
-    expect(hintFor(noVersion, 'missing required field "version"')).toBe('set "version": "0.1"');
+    expect(hintFor(noVersion, 'missing required field "version"')).toBe('set "version": "0.2"');
   });
 
   it('hints a subject that is not an object', () => {
@@ -217,7 +217,7 @@ describe('schema hints', () => {
       expect(result.valid, JSON.stringify(root)).toBe(false);
       expect(result.issues.length).toBeGreaterThan(0);
       for (const issue of result.issues) {
-        expect(issue.hint, JSON.stringify(root)).toBe('the file must be one JSON object: { "version": "0.1", "subject": {...}, "nodes": [], "wires": [] }');
+        expect(issue.hint, JSON.stringify(root)).toBe('the file must be one JSON object: { "version": "0.2", "subject": {...}, "nodes": [], "wires": [] }');
       }
     }
   });
@@ -315,12 +315,12 @@ describe('wire hints', () => {
 
   it('adds no hint key to a wire issue that has none', () => {
     const doc = docWith(
-      [fn('src', { outputs: { out: 'number' } }), fn('show', { inputs: { in: 'string' } })],
-      [{ id: 'w1', from: 'src.out', to: 'show.in' }],
+      [fn('src', { outputs: { out: 'string' } }), { id: 'cart', kind: 'state', label: 'Cart', valueType: 'string' }],
+      [{ id: 'w1', from: 'src.out', to: 'cart.value' }],
     );
-    const mismatch = issueFor(doc, 'type-mismatch')!;
-    expect(mismatch).toBeDefined();
-    expect('hint' in mismatch).toBe(false);
+    const statePort = issueFor(doc, 'state-port')!;
+    expect(statePort).toBeDefined();
+    expect('hint' in statePort).toBe(false);
   });
 });
 

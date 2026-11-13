@@ -1,0 +1,43 @@
+{
+  "version": "0.2",
+  "subject": {
+    "id": "fixture",
+    "title": "Fixture",
+    "intent": "Test one integrity rule",
+    "mode": "understand",
+    "detail": "story"
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "trigger",
+      "source": "user",
+      "label": "Click",
+      "desc": "The user clicks."
+    },
+    {
+      "id": "g",
+      "kind": "group",
+      "label": "Group",
+      "desc": "Does the work.",
+      "ref": "src/work/"
+    },
+    {
+      "id": "inner",
+      "kind": "function",
+      "label": "Work",
+      "desc": "Does one step.",
+      "parent": "g",
+      "code": {
+        "file": "src/work/step.ts"
+      }
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "from": "start",
+      "to": "g"
+    }
+  ]
+}
