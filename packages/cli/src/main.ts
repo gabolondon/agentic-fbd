@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
-import { validateText, type Issue } from '@agentic-fbd/core';
+import { detailOf, DETAILS, validateText, type Detail, type Issue } from '@agentic-fbd/core';
 import { checkCode } from './checkCode.ts';
 import { checkLinks } from './checkLinks.ts';
 import { checkPlaceholders } from './checkPlaceholders.ts';
@@ -17,7 +17,7 @@ export interface Io {
 const USAGE = `agentic-fbd — logic diagrams for humans and coding agents
 
 Usage:
-  agentic-fbd new <file.logic.json> [--overview]
+  agentic-fbd new <file.logic.json> [--detail story|flow|full] [--overview]
   agentic-fbd validate <file.logic.json>... [--check-code <repo-root>] [--json]
   agentic-fbd open <file.logic.json> [--port <n>] [--no-open]
 
@@ -101,7 +101,7 @@ function subjectIdFor(file: string): string {
 
 register({
   name: 'new',
-  valued: [],
+  valued: ['detail'],
   switches: ['overview'],
   run(args, io) {
     const [file, ...extra] = args.positional;
@@ -113,7 +113,18 @@ register({
       io.err(`${file} already exists`);
       return 2;
     }
-    const doc = starterDoc(args.flags.has('overview') ? 'overview' : 'understand', subjectIdFor(file));
+    const detailFlag = args.flags.get('detail');
+    if (detailFlag !== undefined && !DETAILS.includes(detailFlag as Detail)) {
+      io.err(`--detail must be story, flow or full\n\n${USAGE}`);
+      return 2;
+    }
+    const overview = args.flags.has('overview');
+    if (overview && detailFlag !== undefined && detailFlag !== 'story') {
+      io.err(`--overview is always story detail; drop --detail or use --detail story\n\n${USAGE}`);
+      return 2;
+    }
+    const detail = (detailFlag as Detail | undefined) ?? 'full';
+    const doc = starterDoc(overview ? 'overview' : 'understand', subjectIdFor(file), detail);
     mkdirSync(dirname(resolve(file)), { recursive: true });
     writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
     io.out(`created ${file}; replace every TODO, then run validate`);
@@ -193,6 +204,8 @@ export interface FileReport {
   file: string;
   valid: boolean;
   issues: Issue[];
+  /** The file's detail level, set when the file parsed. */
+  detail?: Detail;
 }
 
 export function validateFile(file: string, repoRoot?: string): FileReport {
@@ -209,6 +222,11 @@ export function validateFile(file: string, repoRoot?: string): FileReport {
   if (result.doc) issues.push(...checkPlaceholders(result.doc));
   if (result.doc) issues.push(...checkLinks(result.doc, resolve(file)));
   if (repoRoot && result.doc) issues.push(...checkCode(result.doc, resolve(repoRoot)));
-  return { file, valid: issues.every((i) => i.level !== 'error'), issues };
+  return {
+    file,
+    valid: issues.every((i) => i.level !== 'error'),
+    issues,
+    ...(result.doc ? { detail: detailOf(result.doc) } : {}),
+  };
 }
 

@@ -37,6 +37,10 @@ describe('formatReport', () => {
     expect(formatReport(report([], 'a.logic.json'))).toEqual(['ok   a.logic.json: no issues']);
   });
 
+  it('names the level next to the file', () => {
+    expect(formatReport({ file: 'a.logic.json', valid: true, issues: [], detail: 'story' })).toEqual(['ok   a.logic.json (story): no issues']);
+  });
+
   it('groups more than 10 issues by code, root causes first, notices last', () => {
     const list = [
       ...issues(6, 'notice', 'missing-desc'),

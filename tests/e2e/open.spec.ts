@@ -123,10 +123,17 @@ test('shows validation errors and keeps the last good render', async ({ page }) 
   }
 });
 
-for (const shape of ['understand', 'overview'] as const) {
+const starterFlags: Record<string, string[]> = {
+  understand: [],
+  overview: ['--overview'],
+  'understand at story detail': ['--detail', 'story'],
+  'understand at flow detail': ['--detail', 'flow'],
+};
+
+for (const [shape, flags] of Object.entries(starterFlags)) {
   test(`new + open shows the ${shape} starter with no error banner`, async ({ page }) => {
     const starter = join(mkdtempSync(join(tmpdir(), 'lb-e2e-new-')), 'fresh', 'starter.logic.json');
-    execFileSync(process.execPath, [cli, 'new', starter, ...(shape === 'overview' ? ['--overview'] : [])]);
+    execFileSync(process.execPath, [cli, 'new', starter, ...flags]);
     const opened = await open(starter);
     const errors = trackErrors(page);
     try {

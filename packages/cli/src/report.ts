@@ -14,7 +14,8 @@ export function formatReport(report: FileReport): string[] {
   const count = (level: string): number => report.issues.filter((i) => i.level === level).length;
   const parts = [plural(count('error'), 'error'), plural(count('warning'), 'warning'), plural(count('notice'), 'notice')];
   const summary = parts.filter((p) => !p.startsWith('0 ')).join(', ') || 'no issues';
-  const lines = [`${report.valid ? 'ok  ' : 'FAIL'} ${basename(report.file)}: ${summary}`];
+  const name = report.detail ? `${basename(report.file)} (${report.detail})` : basename(report.file);
+  const lines = [`${report.valid ? 'ok  ' : 'FAIL'} ${name}: ${summary}`];
 
   if (report.issues.length <= GROUP_THRESHOLD) {
     for (const issue of report.issues) {

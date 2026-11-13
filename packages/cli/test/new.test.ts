@@ -44,13 +44,33 @@ describe('starterDoc', () => {
     expect(starterDoc('understand').subject.id).toMatch(/^[^./\s]+$/);
   });
 
-  it('overview has two unexplored groups with ports', () => {
-    const groups = starterDoc('overview').nodes.filter((n) => n.kind === 'group');
+  for (const detail of ['story', 'flow', 'full'] as const) {
+    it(`understand at ${detail}: valid, wired, and it says its level`, () => {
+      const doc = starterDoc('understand', 'checkout', detail);
+      expect(doc.version).toBe('0.2');
+      expect(doc.subject.detail).toBe(detail);
+      const result = validate(doc);
+      expect(result.valid).toBe(true);
+      expect(result.issues.map((i) => i.code)).not.toContain('unwired-block');
+    });
+  }
+
+  it('the story starter has no ports and block-to-block wires', () => {
+    const doc = starterDoc('understand', 's', 'story');
+    expect(doc.nodes.every((n) => !n.inputs && !n.outputs)).toBe(true);
+    expect(doc.wires.map((w) => [w.from, w.to])).toEqual([['start', 'step'], ['step', 'done']]);
+    expect(validate(doc).issues.map((i) => i.code)).not.toContain('missing-code');
+  });
+
+  it('overview is a story starter: unexplored groups with a ref and no ports', () => {
+    const doc = starterDoc('overview');
+    expect(doc.subject.detail).toBe('story');
+    const groups = doc.nodes.filter((n) => n.kind === 'group');
     expect(groups.map((g) => g.id)).toEqual(['system-a', 'system-b']);
     for (const g of groups) {
       expect(g.explored).toBe(false);
-      expect(Object.keys(g.inputs ?? {}).length).toBeGreaterThan(0);
-      expect(Object.keys(g.outputs ?? {}).length).toBeGreaterThan(0);
+      expect(g.inputs ?? g.outputs).toBeUndefined();
+      expect(g.ref).toMatch(/^TODO/);
     }
   });
 });
@@ -114,6 +134,18 @@ describe('agentic-fbd new', () => {
     await cli('new', file, '--overview');
     const doc = JSON.parse(readFileSync(file, 'utf8')) as LogicDoc;
     expect(doc.nodes.filter((n) => n.kind === 'group')).toHaveLength(2);
+  });
+
+  it('new --detail writes that level; a wrong value is a usage error', async () => {
+    const file = join(tmp(), 'a.logic.json');
+    expect((await cli('new', file, '--detail', 'story')).code).toBe(0);
+    expect(JSON.parse(readFileSync(file, 'utf8')).subject.detail).toBe('story');
+    const bad = await cli('new', join(tmp(), 'b.logic.json'), '--detail', 'deep');
+    expect(bad.code).toBe(2);
+    expect(bad.err).toContain('--detail must be story, flow or full');
+    const clash = await cli('new', join(tmp(), 'c.logic.json'), '--overview', '--detail', 'full');
+    expect(clash.code).toBe(2);
+    expect(clash.err).toContain('--overview is always story detail');
   });
 
   it('refuses to overwrite an existing file (exit 2) and leaves it untouched', async () => {
