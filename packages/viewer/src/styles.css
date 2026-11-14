@@ -544,6 +544,40 @@ background: var(--ink);
   background: var(--cream-dim);
 }
 
+/* ---- Detail dial (spec §4.7): a level above the file's opens a popover with the request -------- */
+
+.lb-dial {
+  position: relative;
+}
+
+.lb-segmented button.lb-dial-above:not(.lb-on) {
+  color: var(--muted);
+}
+
+.lb-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  width: 300px;
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.45;
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-block);
+}
+
+.lb-popover p {
+  margin: 0 0 6px;
+}
+
+.lb-popover code {
+  background: var(--cream-dim);
+  border-radius: var(--radius-small);
+  word-break: break-word;
+}
+
 .lb-chip {
   font-size: 12px;
   padding: 3px 8px;

@@ -129,7 +129,7 @@ describe('hardEdges', () => {
   const edge = (id: string, source: string, target: string): ViewEdge =>
     ({ id, source, target, sourceHandle: 'o', targetHandle: 'i', wireIds: [id], compat: 'ok' }) as unknown as ViewEdge;
   const pt = (x: number, y: number): Point => ({ x, y });
-  const view = (edges: ViewEdge[]): ViewModel => ({ path: [], scope: '', mode: 'after', nodes: [], edges, breadcrumb: [] });
+  const view = (edges: ViewEdge[]): ViewModel => ({ path: [], scope: '', mode: 'after', detail: 'full', nodes: [], edges, breadcrumb: [] });
   const layout = (routes: Record<string, Point[]>): Layout => ({ boxes: new Map(), routes: new Map(Object.entries(routes)) });
 
   it('flags a wire that crosses three others, and only that one', () => {

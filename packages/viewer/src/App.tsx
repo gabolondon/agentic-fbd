@@ -12,10 +12,13 @@ import {
 } from '@xyflow/react';
 import {
   buildView,
+  clampDetail,
+  detailOf,
   initialPath,
   LAYOUT_VERSION,
   levelKey,
   layoutFileName,
+  type Detail,
   type Edit,
   type Risk,
   type ViewModel,
@@ -34,6 +37,7 @@ import { edgeTypes, type LogicFlowEdge } from './components/TypedEdge.tsx';
 import { SidePanel, type Panel } from './components/SidePanel.tsx';
 import { EdgeTooltip, type TooltipState } from './components/Tooltip.tsx';
 import { EditBar, type Saved } from './components/EditBar.tsx';
+import { DetailDial } from './components/DetailDial.tsx';
 
 export function App() {
   const [loc, setLoc] = useState<Location>(() => readHash());
@@ -101,11 +105,12 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
     const target = pendingLink.current;
     pendingLink.current = null;
     const item = target ? locateNode(doc, target) : undefined;
+    // Another diagram starts at its own level: the dial choice is cleared.
     if (item) {
       setPendingSelect(item.select ?? null);
-      setLoc((l) => ({ ...l, path: item.path, explicit: true }));
+      setLoc((l) => ({ ...l, path: item.path, detail: undefined, explicit: true }));
     } else if (!first || !loc.explicit) {
-      setLoc((l) => ({ ...l, path: initialPath(doc), mode: 'after', explicit: true }));
+      setLoc((l) => ({ ...l, path: initialPath(doc), mode: 'after', detail: first ? l.detail : undefined, explicit: true }));
     }
   }, [doc, state.file, loc.explicit, setLoc]);
 
@@ -136,9 +141,15 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
   const mode = design ? loc.mode : 'after';
   const showChanges = design && mode === 'after';
 
+  // The dial (spec §4.7): the level asked for in the address, never above the file's own.
+  const fileDetail: Detail = doc ? detailOf(doc) : 'full';
+  const detail = clampDetail(loc.detail, fileDetail);
+  /** Hand arrangement is applied and saved only on the file's own level. */
+  const atFileLevel = detail === fileDetail;
+
   const view = useMemo<ViewModel | null>(
-    () => (doc ? buildView(doc, loc.path, mode) : null),
-    [doc, loc.path, mode],
+    () => (doc ? buildView(doc, loc.path, mode, { detail }) : null),
+    [doc, loc.path, mode, detail],
   );
 
   // After a reload the level may be gone: follow the trimmed path.
@@ -147,16 +158,16 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
   }, [view, loc.path, setLoc]);
 
   useEffect(() => {
-    if (startedFor.current !== null) writeHash(loc.path, loc.mode, loc.file);
+    if (startedFor.current !== null) writeHash(loc.path, loc.mode, loc.file, loc.detail);
   }, [loc]);
 
   useEffect(() => {
     if (!view || !doc) return;
     let cancelled = false;
     const file = state.file;
-    void layoutReadable(view, (labelEdges) => buildView(doc, view.path, view.mode, { labelEdges })).then((laid) => {
+    void layoutReadable(view, (labelEdges) => buildView(doc, view.path, view.mode, { labelEdges, detail: view.detail })).then((laid) => {
       if (cancelled) return;
-      const saved = layoutRef.current?.levels[levelKey(laid.view.path)];
+      const saved = laid.view.detail === detailOf(doc) ? layoutRef.current?.levels[levelKey(laid.view.path)] : undefined;
       setFlow(toFlow(laid.view, applySaved(laid.view, laid.layout, saved), file, ++stamp.current));
     });
     return () => {
@@ -212,10 +223,12 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
     if (!f.view) return;
     const boxes = fitFrames(f.view.nodes, boxesOf(f.nodes), true);
     setFlow({ ...f, nodes: withBoxes(f.nodes, boxes) });
+    // Below the file's level the blocks differ: the arrangement lasts until a reload.
+    if (!atFileLevel) return;
     const levels = { ...(layoutRef.current?.levels ?? {}) };
     levels[f.level] = { ...levels[f.level], ...snapshot(boxes, f.nodes.map((n) => n.id)) };
     saveLayout({ version: LAYOUT_VERSION, levels });
-  }, [saveLayout]);
+  }, [saveLayout, atFileLevel]);
 
   const level = view ? levelKey(view.path) : '';
   const arrangedByHand = !!state.layout?.levels[level];
@@ -225,6 +238,19 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
     saveLayout({ version: LAYOUT_VERSION, levels });
     setArranged((n) => n + 1);
   }, [level, saveLayout]);
+
+  /** A level at or below the file's: show it, and start clean (no panel, selection or highlight). */
+  const changeDetail = useCallback(
+    (d: Detail) => {
+      selectAll(false);
+      setPanel(null);
+      setHighlight(new Set());
+      setActiveRisk(null);
+      setTip(null);
+      setLoc((l) => ({ ...l, detail: d }));
+    },
+    [selectAll, setLoc],
+  );
 
   const navigate = useCallback((path: ViewPath) => {
     setTip(null);
@@ -480,7 +506,7 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
             layout not saved
           </span>
         )}
-        {doc && arrangedByHand && (
+        {doc && arrangedByHand && atFileLevel && (
           <button
             className="lb-pill"
             onClick={resetLayout}
@@ -489,6 +515,7 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
             Auto layout
           </button>
         )}
+        {doc && <DetailDial fileDetail={fileDetail} value={detail} filePath={state.path} onChange={changeDetail} />}
         {design && (
           <div className="lb-segmented" role="group" aria-label="View">
             {(['before', 'after'] as const).map((m) => (
@@ -580,6 +607,7 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
             doc={doc}
             filePath={state.path}
             mode={mode}
+            detail={detail}
             showChanges={showChanges}
             onClose={() => {
               selectAll(false);
@@ -598,14 +626,14 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
         )}
       </div>
       </div>
-      {tip && doc && <EdgeTooltip tip={tip} doc={doc} />}
+      {tip && doc && <EdgeTooltip tip={tip} doc={doc} detail={detail} />}
     </div>
   );
 }
 
-/** Identifies a level in a diagram: the viewport is fitted again when it changes. */
+/** Identifies a level in a diagram at a detail: the viewport is fitted again when it changes. */
 function flowKey(file: string, view: ViewModel): string {
-  return `${file}|${view.path.join('/')}`;
+  return `${file}|${view.path.join('/')}|${view.detail}`;
 }
 
 function boxesOf(nodes: readonly LogicFlowNode[]): Map<string, Box> {

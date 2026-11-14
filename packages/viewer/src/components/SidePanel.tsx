@@ -3,6 +3,7 @@ import {
   copyReference,
   describeType,
   typedItem,
+  type Detail,
   type Edit,
   type ItemRef,
   type LogicDoc,
@@ -36,6 +37,8 @@ interface Props {
   doc: LogicDoc;
   filePath: string;
   mode: ViewMode;
+  /** The level on screen: Story and Flow leave out types and the Data box (spec §4.7). */
+  detail: Detail;
   showChanges: boolean;
   onClose: () => void;
   onNavigate: (path: ViewPath) => void;
@@ -71,17 +74,24 @@ export function SidePanel(props: Props) {
   );
 }
 
-function PortList({ title, ports, doc }: { title: string; ports: Ports | undefined; doc: LogicDoc }) {
+/** A block's ports; `names` leaves the types out, as Flow does. */
+function PortList({ title, ports, doc, names = false }: { title: string; ports: Ports | undefined; doc: LogicDoc; names?: boolean }) {
   const entries = Object.entries(ports ?? {});
   if (!entries.length) return null;
   return (
     <section>
       <h4>{title}</h4>
-      {entries.map(([name, type]) => (
-        <div key={name} className="lb-port-row">
-          <code>{name}</code> <span className="lb-muted">:</span> <span className="lb-type">{describeType(type, doc.types ?? {})}</span>
-        </div>
-      ))}
+      {entries.map(([name, type]) =>
+        names ? (
+          <div key={name} className="lb-port-row">
+            <code>{name}</code>
+          </div>
+        ) : (
+          <div key={name} className="lb-port-row">
+            <code>{name}</code> <span className="lb-muted">:</span> <span className="lb-type">{describeType(type, doc.types ?? {})}</span>
+          </div>
+        ),
+      )}
     </section>
   );
 }
@@ -226,7 +236,7 @@ function countInside(nodes: LogicNode[], id: string): number {
 const CHANGE_TAG: Record<string, string> = { new: 'new', modified: 'modified', removed: 'removed', affected: 'affected' };
 
 /** Copies text, and says so for a moment. */
-function useCopy(): [boolean, (text: string) => void] {
+export function useCopy(): [boolean, (text: string) => void] {
   const [copied, setCopied] = useState(false);
   const copy = (text: string): void => {
     void navigator.clipboard.writeText(text).then(
@@ -250,7 +260,7 @@ function CopyReference({ doc, filePath, target }: { doc: LogicDoc; filePath: str
   );
 }
 
-function NodePanel({ node, doc, filePath, mode, showChanges, onNavigate, onOpenLink, onSelect, edit, original }: Props & { node: ViewNode }) {
+function NodePanel({ node, doc, filePath, mode, detail, showChanges, onNavigate, onOpenLink, onSelect, edit, original }: Props & { node: ViewNode }) {
   if (!node.ref) {
     return (
       <>
@@ -279,6 +289,12 @@ function NodePanel({ node, doc, filePath, mode, showChanges, onNavigate, onOpenL
   const was = original ? findNode(original, at.scope, at.id) : undefined;
   const restorable = mode === 'after' && removed && !!was && was.change !== 'removed';
   const scopeNodes = (at.scope ? doc.blockTypes?.[at.scope]?.body?.nodes : doc.nodes) ?? [];
+  // Story shows what a block does; Flow adds how, its port names and a state's store; Full adds
+  // the types and the Data box.
+  const flow = detail === 'flow';
+  const story = detail === 'story';
+  const inputs = source.inputs ?? type?.inputs;
+  const outputs = source.outputs ?? type?.outputs;
 
   return (
     <>
@@ -290,7 +306,7 @@ function NodePanel({ node, doc, filePath, mode, showChanges, onNavigate, onOpenL
       </h3>
       <Explanation
         desc={source.desc ?? type?.desc}
-        logic={source.logic ?? type?.logic}
+        logic={story ? undefined : (source.logic ?? type?.logic)}
         onDesc={canEdit ? (value) => commit({ op: 'setDesc', at, value }) : undefined}
       />
       {source.see && (
@@ -301,19 +317,29 @@ function NodePanel({ node, doc, filePath, mode, showChanges, onNavigate, onOpenL
           </button>
         </section>
       )}
-      {source.kind === 'trigger' && (
+      {source.kind === 'trigger' && !story && (
         <TriggerContext node={source} onCommit={canEdit ? (src, context) => commit({ op: 'setTrigger', at, source: src, context }) : undefined} />
       )}
-      <DataBox
-        key={`${at.scope}/${at.id}`}
-        doc={doc}
-        scope={at.scope}
-        id={at.id}
-        mode={mode}
-        onSelect={onSelect}
-        edit={canEdit ? commit : undefined}
-        shared={source.kind === 'instance' && source.of ? { typeName: source.of, uses: uses.length } : undefined}
-      />
+      {flow && source.kind === 'state' && source.store && (
+        <section>
+          <h4>Where it lives</h4>
+          <p>{source.store}</p>
+        </section>
+      )}
+      {flow && source.kind !== 'state' && <PortList title="Inputs" ports={inputs} doc={doc} names />}
+      {flow && source.kind !== 'state' && <PortList title="Outputs" ports={outputs} doc={doc} names />}
+      {detail === 'full' && (
+        <DataBox
+          key={`${at.scope}/${at.id}`}
+          doc={doc}
+          scope={at.scope}
+          id={at.id}
+          mode={mode}
+          onSelect={onSelect}
+          edit={canEdit ? commit : undefined}
+          shared={source.kind === 'instance' && source.of ? { typeName: source.of, uses: uses.length } : undefined}
+        />
+      )}
       {(code || source.ref) && (
         <section>
           <h4>Code</h4>
@@ -332,8 +358,8 @@ function NodePanel({ node, doc, filePath, mode, showChanges, onNavigate, onOpenL
         <section>
           <h4>What changes</h4>
           <p>{changeNote}</p>
-          {source.before?.inputs && <PortList title="Inputs before" ports={source.before.inputs} doc={doc} />}
-          {source.before?.outputs && <PortList title="Outputs before" ports={source.before.outputs} doc={doc} />}
+          {!story && source.before?.inputs && <PortList title="Inputs before" ports={source.before.inputs} doc={doc} names={flow} />}
+          {!story && source.before?.outputs && <PortList title="Outputs before" ports={source.before.outputs} doc={doc} names={flow} />}
         </section>
       )}
       {uses.length > 0 && (
@@ -379,7 +405,7 @@ function NodePanel({ node, doc, filePath, mode, showChanges, onNavigate, onOpenL
 }
 
 /** A wire: what it carries, a note for the agent, and remove or restore (design spec §6.9). */
-function WirePanel({ edge, scope, doc, filePath, mode, showChanges, edit, original }: Props & { edge: ViewEdge; scope: string }) {
+function WirePanel({ edge, scope, doc, filePath, mode, detail, showChanges, edit, original }: Props & { edge: ViewEdge; scope: string }) {
   const items = scope ? doc.blockTypes?.[scope]?.body : doc;
   const wire = items?.wires.find((w) => w.id === edge.wireIds[0]);
   if (!wire) return null;
@@ -389,7 +415,7 @@ function WirePanel({ edge, scope, doc, filePath, mode, showChanges, edit, origin
   const was = (scope ? original?.blockTypes?.[scope]?.body : original)?.wires.find((w) => w.id === wire.id);
   const restorable = mode === 'after' && removed && !!was && was.change !== 'removed';
   const mark = showChanges && (wire.change === 'new' || wire.change === 'modified' || wire.change === 'removed') ? wire.change : undefined;
-  const item = edge.type === undefined ? null : typedItem(doc, 'value', edge.type);
+  const item = edge.type === undefined || detail !== 'full' ? null : typedItem(doc, 'value', edge.type);
   return (
     <>
       <div className="lb-kind">Wire</div>
@@ -448,7 +474,7 @@ function SelectionPanel({ refs, doc, filePath }: Props & { refs: ItemRef[] }) {
   );
 }
 
-function UnexploredPanel({ node, doc, filePath }: Props & { node: ViewNode }) {
+function UnexploredPanel({ node, doc, filePath, detail }: Props & { node: ViewNode }) {
   const [copied, setCopied] = useState(false);
   const source = node.ref ? findNode(doc, node.ref.scope, node.ref.id) : undefined;
   const id = node.ref?.id ?? node.id;
@@ -468,8 +494,8 @@ function UnexploredPanel({ node, doc, filePath }: Props & { node: ViewNode }) {
       <h3>{node.label}</h3>
       {source?.desc && <p className="lb-desc">{source.desc}</p>}
       <p className="lb-muted">This part hasn't been explored yet. Ask the agent to explain it and this level will fill in here.</p>
-      <PortList title="Inputs" ports={source?.inputs} doc={doc} />
-      <PortList title="Outputs" ports={source?.outputs} doc={doc} />
+      {detail !== 'story' && <PortList title="Inputs" ports={source?.inputs} doc={doc} names={detail === 'flow'} />}
+      {detail !== 'story' && <PortList title="Outputs" ports={source?.outputs} doc={doc} names={detail === 'flow'} />}
       <section>
         <h4>Request for the agent</h4>
         <code className="lb-request">{request}</code>

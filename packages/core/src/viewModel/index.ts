@@ -105,8 +105,8 @@ export interface ViewModel {
   /** Group that roots the view inside its scope; undefined at the scope top. */
   rootGroup?: string;
   mode: ViewMode;
-  /** The level shown (spec §4.7). Always set by buildView. */
-  detail?: Detail;
+  /** The level shown (spec §4.7). */
+  detail: Detail;
   nodes: ViewNode[];
   edges: ViewEdge[];
   breadcrumb: Crumb[];

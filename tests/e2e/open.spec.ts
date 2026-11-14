@@ -527,3 +527,245 @@ test('the viewer wears the agentic-fbd theme', async ({ page }) => {
     opened.child.kill();
   }
 });
+
+// ---- The Detail dial (spec §4.7) ------------------------------------------------------------
+
+/** The same document as storyDoc() in packages/core/test/helpers.ts. */
+const STORY_DOC = {
+  version: '0.2',
+  subject: { id: 's', title: 'Sign-up', intent: 'How a visitor signs up', mode: 'understand', detail: 'story' },
+  nodes: [
+    { id: 'start', kind: 'trigger', source: 'user', label: 'Submit the form', desc: 'The visitor sends the form.' },
+    { id: 'check', kind: 'decision', label: 'Valid email?', desc: 'Checks the address.', outputs: { yes: 'any', no: 'any' } },
+    { id: 'save', kind: 'function', label: 'Save subscriber', desc: 'Stores the address.', code: { file: 'src/subscribe.ts' } },
+    { id: 'mail', kind: 'group', label: 'Welcome email', desc: 'Sends the first email.', explored: false, ref: 'src/mail/' },
+    { id: 'done', kind: 'result', label: 'Thank-you message', desc: 'The page confirms.' },
+    { id: 'error', kind: 'result', label: 'Error under the field', desc: 'The page asks for a valid address.' },
+  ],
+  wires: [
+    { id: 'w1', from: 'start', to: 'check' },
+    { id: 'w2', from: 'check.yes', to: 'save' },
+    { id: 'w3', from: 'check.no', to: 'error' },
+    { id: 'w4', from: 'save', to: 'mail' },
+    { id: 'w5', from: 'mail', to: 'done' },
+  ],
+};
+const STORY = JSON.stringify(STORY_DOC);
+
+const dial = (page: Page) => page.getByRole('group', { name: 'Detail' });
+const level = (page: Page, name: 'Story' | 'Flow' | 'Full') => dial(page).getByRole('button', { name });
+
+test('the Detail dial lowers what is on screen', async ({ page }) => {
+  const opened = await open(join(examples, 'auth-gate.logic.json'));
+  const errors = trackErrors(page);
+  const doc = JSON.parse(readFileSync(opened.file, 'utf8'));
+  const branches = Object.keys(doc.nodes.find((n: { kind: string }) => n.kind === 'decision').outputs);
+  try {
+    await page.goto(opened.url);
+    await expect(rendered(page).filter({ hasText: 'Forward or deny' })).toBeVisible();
+    await expect(level(page, 'Full')).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => page.locator('.lb-frame').count()).toBeGreaterThan(0);
+
+    await level(page, 'Story').click();
+    await expect(page).toHaveURL(/detail=story/);
+    await expect(page.locator('.lb-frame')).toHaveCount(0);
+    await expect(rendered(page).filter({ hasText: 'Forward or deny' })).toBeVisible();
+    for (const label of await page.locator('.lb-port-label').allTextContents()) expect(branches).toContain(label);
+
+    await page.reload();
+    await expect(level(page, 'Story')).toHaveAttribute('aria-pressed', 'true');
+    await expect(rendered(page).filter({ hasText: 'Forward or deny' })).toBeVisible();
+    await expect(page.locator('.lb-frame')).toHaveCount(0);
+
+    await level(page, 'Full').click();
+    await expect.poll(() => page.locator('.lb-frame').count()).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test("a level above the file's asks the agent", async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const opened = await open(null, STORY);
+  const errors = trackErrors(page);
+  const popover = page.getByRole('dialog', { name: 'Ask for more detail' });
+  const request = `Raise ${opened.file} to flow detail`;
+  try {
+    await page.goto(opened.url);
+    await expect(rendered(page).filter({ hasText: 'Save subscriber' })).toBeVisible();
+    await expect(level(page, 'Story')).toHaveAttribute('aria-pressed', 'true');
+    const blocks = await rendered(page).count();
+
+    await level(page, 'Flow').click();
+    await expect(popover).toContainText('written at Story detail');
+    await expect(popover.locator('.lb-request')).toHaveText(request);
+    await popover.getByRole('button', { name: 'Copy for agent' }).click();
+    await expect(popover.getByRole('button', { name: 'Copied' })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(request);
+
+    await expect(level(page, 'Story')).toHaveAttribute('aria-pressed', 'true');
+    await expect(level(page, 'Flow')).toHaveAttribute('aria-pressed', 'false');
+    expect(await rendered(page).count()).toBe(blocks);
+    await expect(page).not.toHaveURL(/detail=/);
+
+    await page.keyboard.press('Escape');
+    await expect(popover).toHaveCount(0);
+    // A second click on the same level closes it too.
+    await level(page, 'Full').click();
+    await expect(popover.locator('.lb-request')).toHaveText(`Raise ${opened.file} to full detail`);
+    await level(page, 'Full').click();
+    await expect(popover).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test('a stale address cannot show more than the file has', async ({ page }) => {
+  const opened = await open(null, STORY);
+  const errors = trackErrors(page);
+  try {
+    await page.goto(`${opened.url}#/?detail=full`);
+    await expect(rendered(page).filter({ hasText: 'Save subscriber' })).toBeVisible();
+    await expect(level(page, 'Story')).toHaveAttribute('aria-pressed', 'true');
+    await expect(level(page, 'Full')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test('lowering the dial closes the panel of a block that leaves the screen', async ({ page }) => {
+  const opened = await open(join(examples, 'auth-gate.logic.json'));
+  const errors = trackErrors(page);
+  const cookie = page.locator('.react-flow__node[data-id="verify"]');
+  try {
+    await page.goto(`${opened.url}#/`);
+    await expect(cookie).toBeVisible();
+    await settle(page);
+    // "Read session cookie" sits inside the inline Authentication group, which closes at Story.
+    await pick(page, 'verify');
+    await expect(page.locator('.lb-panel h3')).toHaveText('Read session cookie');
+    await expect(page.locator('.lb-panel-open')).toHaveCount(1);
+
+    await level(page, 'Story').click();
+    await expect(cookie).toHaveCount(0);
+    await expect(page.locator('.lb-panel-open')).toHaveCount(0);
+    await expect(rendered(page).filter({ hasText: 'Authentication' })).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test('the dial follows the file when it is raised', async ({ page }) => {
+  const opened = await open(null, STORY);
+  const errors = trackErrors(page);
+  try {
+    await page.goto(opened.url);
+    await expect(rendered(page).filter({ hasText: 'Save subscriber' })).toBeVisible();
+    await expect(level(page, 'Story')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page).not.toHaveURL(/detail=/);
+    await page.evaluate(() => ((window as unknown as { marker: number }).marker = 7));
+
+    const raised = JSON.parse(STORY);
+    raised.subject.detail = 'flow';
+    raised.nodes.find((n: { id: string }) => n.id === 'check').logic = ['Read the address.', 'Match it against the email pattern.'];
+    raised.nodes.find((n: { id: string }) => n.id === 'save').logic = ['Insert the address.', 'Return the new subscriber.'];
+    writeFileSync(opened.file, JSON.stringify(raised, null, 2));
+
+    await expect(level(page, 'Flow')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    // Same page: no reload happened.
+    expect(await page.evaluate(() => (window as unknown as { marker?: number }).marker)).toBe(7);
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test("an arrangement is saved only at the file's level", async ({ page }) => {
+  const opened = await open(join(examples, 'auth-gate.logic.json'));
+  const layoutFile = opened.file.replace(/\.logic\.json$/, '.layout.json');
+  const errors = trackErrors(page);
+  const block = page.locator('.react-flow__node[data-id="proxy"]');
+  const position = () => block.evaluate((el) => (el as HTMLElement).style.transform);
+  const drag = async (): Promise<void> => {
+    await settle(page);
+    const box = (await block.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 60, box.y + 160, { steps: 8 });
+    await page.mouse.up();
+  };
+  try {
+    await page.goto(`${opened.url}#/?detail=story`);
+    await expect(level(page, 'Story')).toHaveAttribute('aria-pressed', 'true');
+    await expect(block).toBeVisible();
+    await settle(page);
+    const start = await position();
+    await drag();
+    expect(await position()).not.toBe(start);
+    await page.waitForTimeout(600);
+    expect(existsSync(layoutFile)).toBe(false);
+    await expect(page.getByRole('button', { name: 'Auto layout' })).toHaveCount(0);
+
+    await level(page, 'Full').click();
+    await expect(page.locator('.lb-frame').first()).toBeVisible();
+    await drag();
+    await expect.poll(() => existsSync(layoutFile)).toBe(true);
+    await expect(page.getByRole('button', { name: 'Auto layout' })).toBeVisible();
+    // Back at Story the saved arrangement is not offered for reset.
+    await level(page, 'Story').click();
+    await expect(page.locator('.lb-frame')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Auto layout' })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test('Story and Flow hide the types', async ({ page }) => {
+  const opened = await open(join(examples, 'other-free-text.logic.json'));
+  const errors = trackErrors(page);
+  const panel = page.locator('.lb-panel');
+  const wire = page.getByTestId('rf__edge-e:w5').locator('.react-flow__edge-interaction');
+  try {
+    await page.goto(`${opened.url}#/`);
+    await expect(page.locator('.react-flow__node[data-id="review"]')).toBeVisible();
+    await settle(page);
+    // At Full the wire names its type, so the check at Flow is not vacuous.
+    await wire.dispatchEvent('mouseover');
+    await expect(page.locator('.lb-tooltip .lb-tooltip-title')).toBeVisible();
+    await page.mouse.move(0, 0);
+
+    await level(page, 'Flow').click();
+    await settle(page);
+    await pick(page, 'review');
+    await expect(panel.locator('h3')).toHaveText(/^Review/);
+    await expect(panel.getByRole('heading', { name: 'How it works' })).toBeVisible();
+    await expect(panel.locator('.lb-data')).toHaveCount(0);
+    await expect(panel.locator('.lb-port-row').first()).toBeVisible();
+    await expect(panel.locator('.lb-type')).toHaveCount(0);
+
+    await wire.dispatchEvent('mouseover');
+    await expect(page.locator('.lb-tooltip')).toBeVisible();
+    await expect(page.locator('.lb-tooltip .lb-tooltip-title')).toHaveCount(0);
+    await expect(page.locator('.lb-tooltip code')).toHaveCount(0);
+    await page.mouse.move(0, 0);
+
+    await level(page, 'Story').click();
+    await expect(page.locator('.lb-panel-open')).toHaveCount(0);
+    await settle(page);
+    await pick(page, 'review');
+    await expect(panel.locator('h3')).toHaveText(/^Review/);
+    await expect(panel.getByRole('heading', { name: 'How it works' })).toHaveCount(0);
+    await expect(panel.locator('.lb-data')).toHaveCount(0);
+    await expect(panel.locator('.lb-port-row')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
