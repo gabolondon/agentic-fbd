@@ -11,6 +11,10 @@ Two modes, one file format, one viewer:
   a special case of it.
 - **Design:** propose a change on top of that understanding.
 
+Each diagram is written at one of three detail levels, `story`, `flow` or `full`. Claude picks the
+lowest one that answers the request, and you can ask it to add more. See
+[Picking a detail level](#picking-a-detail-level).
+
 ## When it runs, when it offers, when it stays out
 
 ### It runs without asking
@@ -22,6 +26,7 @@ When you explicitly ask for a diagram, Claude uses the skill right away. Explici
 - to design a feature or a change as a logic diagram;
 - to express your own idea as a diagram;
 - to explain one block of an existing diagram;
+- to raise a diagram's detail;
 - a request pasted from the viewer, such as the text **Copy for agent** gives you.
 
 ```text
@@ -44,7 +49,12 @@ Design a retry step after the payment call as a logic diagram.
 Explain "Forward or deny" (proxy) in logic/auth-gate.logic.json
 ```
 
-The last one is the kind of text the viewer copies when you ask about a block.
+```text
+Raise logic/auth-gate.logic.json to full detail
+```
+
+The last two are the kind of text the viewer copies: from an unexplored group, and from the
+**Detail** dial.
 
 ### It offers, and waits
 
@@ -58,30 +68,86 @@ Claude then waits. Nothing is written until you say yes.
 
 ### It stays out
 
-- Simple tasks. Claude does not offer the skill for them.
+- Simple tasks. Claude does not offer the skill for them. If you do ask for a diagram of
+  something simple, you get a short `story` diagram.
 - Anything you did not ask for or agree to. The skill never starts on its own.
+
+## Picking a detail level
+
+Before it reads anything else, Claude picks the level of the diagram from your request:
+
+| The request | Level |
+|---|---|
+| Explain or understand something; an overview of a repo; the words "quick" or "simple" | `story` |
+| "In detail", "step by step", "how exactly"; decisions or state matter; a design | `flow` |
+| Types or data shapes; a design that changes data shapes; "full" | `full` |
+| A diagram that already exists | Its own level, unless you ask to raise it |
+
+When it is unsure, it picks the lower level. What each level holds is on the
+[blocks page](blocks.md#detail-levels).
+
+When Claude shows a diagram, it tells you its level in one line and gives you the message that
+adds detail:
+
+```text
+Raise logic/<id>.logic.json to flow detail
+```
+
+### Raising a diagram
+
+Raising edits the same file. Claude sets `subject.detail` to the new level and runs `validate`,
+which then reports what the new level is missing. Claude does what each `fix:` line says: to
+reach `flow`, it adds the steps (`logic`) of each function and decision and where each state
+lives (`store`); to reach `full`, it gives every wire a port at each end and every port a real
+type. Then it tells you what it added. The viewer reloads by itself.
+
+A diagram is never lowered. To see less of it, use the **Detail** dial in the viewer, which shows
+a lower level without changing the file. Clicking a level above the file's gives you the raise
+message with a **Copy for agent** button. See [viewer.md](viewer.md#detail).
 
 ## How the skill is organized
 
 The skill is split into three levels, so a model reads only what the request needs:
 
 1. [`SKILL.md`](../skills/agentic-fbd/SKILL.md) is a short page, under 4 KB. It tells Claude how
-   to find the CLI, how to pick the kind of request, and a few hard rules.
+   to find the CLI, how to pick the detail level and the kind of request, and a few hard rules.
 2. One workflow file per kind of request, in
-   [`skills/agentic-fbd/references/`](../skills/agentic-fbd/references/): `workflow-overview.md`,
-   `workflow-understand.md`, `workflow-design.md` and `workflow-edits.md`. Each is a numbered list
+   [`skills/agentic-fbd/references/`](../skills/agentic-fbd/references/). Each is a numbered list
    of small steps. Every step names the command to run when there is one, and says when the step
    is done.
 3. The reference: [`format.md`](../skills/agentic-fbd/references/format.md) (the grammar),
    [`checklist.md`](../skills/agentic-fbd/references/checklist.md) (yes or no checks before each
-   `validate`) and the examples.
+   `validate`), [`story.md`](../skills/agentic-fbd/references/story.md) (the short grammar and
+   checks of a `story` diagram) and the examples.
+
+The five workflow files, and what each one reads first:
+
+| Workflow | Used for | Reads first |
+|---|---|---|
+| `workflow-story.md` | Understand at `story` detail, and opening a group of a `story` diagram | `story.md`, the `newsletter-signup` example |
+| `workflow-overview.md` | An overview of a repo, at `story` detail | `story.md`, the `newsletter-signup` example |
+| `workflow-understand.md` | Understand at `flow` or `full` detail, opening a group of such a diagram, and raising a diagram | `checklist.md`, `format.md`, the `auth-gate` example |
+| `workflow-design.md` | A design, or your own idea as a diagram | `checklist.md`, `format.md`, the `other-free-text` example |
+| `workflow-edits.md` | Edits made in the viewer, and folding a diagram back after implementation | `checklist.md`, `format.md` |
 
 Why: a small model that gets one long page tends to skip it and write the JSON from memory. In a
 real run, a model that never read the format wrote a file of its own invention and got worse as
 it tried to fix it. With three levels, each file is short enough to be read in full, the first
 line of a workflow lists the files to read next, and `validate` backs every step with a `fix:`
-line. The same steps work for larger models too, and they do not read more than they need: a
-workflow, the files it names, and `SKILL.md` stay under 30 KB together.
+line. The same steps work for larger models too, and they do not read more than they need.
+
+What each path reads, `SKILL.md` included:
+
+| Path | Bytes |
+|---|---|
+| `story` (Understand) | 10,353 |
+| Overview | 10,739 |
+| `flow` or `full` (Understand, and raising) | 28,465 |
+| Design | 29,381 |
+| Edits | 18,328 |
+
+A `story` request stays under 12 KB, so a quick question gets a quick answer. Every other path
+stays under 30 KB.
 
 ### Finding the CLI
 
@@ -103,7 +169,8 @@ Both steps need a shell. The clone needs `git` and network access.
 
 Whatever the request, Claude builds the file in layers and checks each one:
 
-1. It creates the file with `new`, which writes a valid starter (see [cli.md](cli.md#new)).
+1. It creates the file with `new --detail <level>`, which writes a valid starter at that level
+   (see [cli.md](cli.md#new)).
 2. It replaces the starter's `TODO` text and writes the top level only: triggers, groups,
    externals, results and their wires. Then it runs `validate` until it exits 0 with no
    `unwired-block` warning. Each issue has a `fix:` line that says what to change.
@@ -117,17 +184,17 @@ Use it when you want to see the shape of a repo before you pick a part to study:
 Give me a high-level overview of this repo as a logic diagram.
 ```
 
-Claude reads the README and the manifest files, not the source. It then writes one diagram with
-one level only:
+Claude reads the README and the manifest files, not the source. It then writes one diagram at
+`story` detail, with one level only:
 
 - the things that start work (a user, an HTTP call, a schedule, an agent) as triggers;
 - one **unexplored group** per system or module, such as a web app, an API, a worker or a CLI,
-  each with its folder as `ref` and with ports so the wires reach it;
+  each with its folder as `ref` and no ports;
 - what lives outside the repo, such as a database or a third-party API, as `external` blocks;
 - what comes out, as results.
 
-Every block is wired. Claude then tells you the systems in one line each, gives you the URL, and
-says that every block is unexplored. It stops there. It does not open any group on its own.
+Every block is wired, block to block. Claude then tells you the systems in one line each, gives
+you the URL, and says that the diagram is at `story` detail and every block is unexplored. It stops there. It does not open any group on its own.
 
 To go deeper, ask for each block by name, one at a time:
 
@@ -143,6 +210,21 @@ That is a normal Understand request on one group, described in the next section.
 Use it to explain a specific feature, section, flow, tool or pipeline. For a whole repository,
 use the overview above and then open one group at a time.
 
+### At `story` detail
+
+This is the default for an explain request. Claude fixes the subject and its boundary, reads
+only that code, and writes what happens, in order, in 3 to 8 blocks: the trigger, the main
+steps, the choices and the results. Each function, group and external points at its code. A
+sub-area that is not the answer stays an unexplored group. The wires go block to block, and the
+only ports are the branches of a decision. There are no types and no step-by-step `logic`.
+
+Claude validates until it gets `ok ... (story): no issues`, gives you the URL, and tells you the
+diagram is at `story` detail with the message that raises it. Asking about an unexplored group
+keeps the diagram at `story`: Claude adds 3 to 8 children to that group, moves its wires to them,
+and stops.
+
+### At `flow` or `full` detail
+
 Claude follows these steps:
 
 1. Fixes the subject and its boundary. What is inside, and what stays outside as `external`.
@@ -154,8 +236,11 @@ Claude follows these steps:
 4. Draws the top level as a short story: a few triggers, one group per system or stage, and the
    results. Each block is a real piece of code and points at it.
 5. Explains every block with a short description and the steps of how it works.
-6. Leaves sub-areas as unexplored groups.
-7. Names the types that travel on wires, and describes the ones that matter.
+6. Leaves sub-areas as unexplored groups. At `full` they declare their ports.
+7. At `flow`, names only the ports whose name matters, such as a decision's branches or an HTTP
+   status, and joins the other blocks with block-to-block wires. At `full`, every wire joins two
+   ports, every port has a type, and Claude names the types that travel on wires and describes
+   the ones that matter.
 8. Notes fragile spots as risks that point at the blocks and wires involved.
 
 Then you ask for more, one layer at a time:
@@ -172,7 +257,8 @@ unexplored.
 
 A level should be readable at a glance, like one sheet of a schematic:
 
-- 5 to 12 blocks per level. Detail goes down a layer.
+- 5 to 12 blocks per level at `flow` and `full`. A `story` level starts with 3 to 8 blocks and
+  keeps 12 at most. Detail goes down a layer.
 - A store or service sits inside the group that uses it. Only things shared by several areas stay
   on the shared level.
 - Claude writes blocks in story order, and the viewer uses that order to decide which way loops
@@ -203,7 +289,9 @@ check it before you build anything.
 
 Claude then:
 
-1. Sets the mode to `design` and sets the focus to the group where the change happens.
+1. Sets the mode to `design` and sets the focus to the group where the change happens. A design
+   is written at `flow` detail, or at `full` when the change alters data shapes. If the diagram
+   of the area is at a lower level, Claude raises it first.
 2. Finds repeated patterns and models them as reusable block types with instances. When a block
    type changes, every instance shows as affected, even several levels down.
 3. Marks what changes: `new`, `modified` or `removed`, on blocks, wires and block types. A
@@ -240,7 +328,8 @@ found.
 - Linked diagrams for a large subject are named `logic/<subject>-<system>.logic.json`.
 
 Before it writes a diagram, Claude reads the workflow file for the request and the files that
-workflow lists on its first line: the checklist, the format reference
+workflow lists on its first line: for a `story` diagram the short `story.md` reference and the
+`story` example, otherwise the checklist, the format reference
 ([`format.md`](../skills/agentic-fbd/references/format.md)) and one example. Every field and
 block kind is explained in [blocks.md](blocks.md).
 

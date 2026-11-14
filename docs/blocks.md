@@ -1,8 +1,8 @@
 # Blocks, wires and types
 
-This page explains everything you can put in a `*.logic.json` file: the nine kinds of blocks,
-how blocks are wired, how types work, and how a design marks what changes. It ends with one
-complete diagram you can copy.
+This page explains everything you can put in a `*.logic.json` file: the three detail levels,
+the nine kinds of blocks, how blocks are wired, how types work, and how a design marks what
+changes. It ends with one complete diagram you can copy.
 
 You rarely write these files by hand. The agent writes them for you and the viewer draws them.
 You read this page to understand what you see in the viewer, and to review what the agent wrote.
@@ -41,11 +41,50 @@ The `subject` object:
 | `scope` | string | No | The part of the system the diagram covers. |
 | `mode` | `"understand"` or `"design"` | Yes | `understand` explains code that exists. `design` proposes a change. |
 | `focus` | string | No | The id of a root-level group or instance the viewer opens on. |
-| `detail` | `"story"`, `"flow"` or `"full"` | No | How much the diagram shows. A file without it is `full`, as every `0.1` file is. |
+| `detail` | `"story"`, `"flow"` or `"full"` | No | How much the diagram shows. A file without it is `full`, as every `0.1` file is. See [Detail levels](#detail-levels). |
 
 An `id` is any non-empty string without `.`, `/` or whitespace. Ids of nodes, wires, block types
 and risks share one namespace per file, so two of them cannot have the same id. Each block type
 `body` is its own namespace.
+
+## Detail levels
+
+A diagram is written at one of three levels of detail. The level is `subject.detail`. Pick the
+lowest one that answers the question: a short story is read in a minute, and you can always ask
+for more later.
+
+| | `story` | `flow` | `full` |
+|---|---|---|---|
+| Answers | What happens, in order | How it works: decisions and state | What data moves, and where it can break |
+| Blocks | `label`, `desc`; `code` or `ref` on functions, groups and externals | adds `logic` steps, and `store` on states | same as `flow` |
+| Wires | block to block | block to block, or port to port | port to port |
+| Ports | only the outputs of a decision (its branches), typed `any` | named, typed or `any` | named and typed |
+| Types | none | optional | named types, `typeInfo`, compatibility checks |
+| Reusable blocks (`blockTypes`) | no | yes | yes |
+| Risks | optional | yes | yes, including type risks |
+| Size | 3 to 8 blocks on a level to start, 12 at most | 5 to 12 blocks per level | 5 to 12 blocks per level |
+
+All three levels keep groups, unexplored groups, design marks, notes and `see` links. The table
+says what each level is for. `validate` enforces the parts that can be checked: what a level must
+hold, what it must not hold, and the size of a `story` level.
+
+A complete `story` diagram is
+[`newsletter-signup.logic.json`](../skills/agentic-fbd/examples/newsletter-signup.logic.json): seven
+blocks, wires from block to block, and one decision whose branches `yes` and `no` are its only
+ports. The [complete example](#a-complete-example) at the end of this page is the same kind of
+subject written at `full`.
+
+A file without `detail` is `full`. That is how every `0.1` file reads, so older diagrams keep
+working as they are.
+
+A diagram is never lowered. To see less, use the **Detail** dial in the viewer: a lower level is
+a view of the same file (see [`viewer.md`](viewer.md#detail)). To get more, the file is raised:
+the agent sets `subject.detail` to the next level, runs `validate`, and does what its `fix:`
+lines say. Going to `flow` adds `logic` to functions and decisions and `store` to states. Going
+to `full` gives every wire end a port and every port a real type.
+
+`validate` checks each level for what it should hold. The codes that depend on the level are
+listed per level in [`cli.md`](cli.md#which-checks-run-at-which-level).
 
 ## Nodes
 
@@ -259,7 +298,7 @@ holds other blocks, which point at it with `parent`. Groups can nest.
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `explored` | boolean | No | Set to `false` to mark an unexplored group. Leave it out otherwise. |
-| `inputs` | object | No | Only on an unexplored group: the ports its wires use. |
+| `inputs` | object | No | Only on an unexplored group: the ports its wires use. Needed at `full`; at `story` and `flow`, wires can reach the group by its bare id instead. |
 | `outputs` | object | No | Only on an unexplored group. |
 
 An explored group:
@@ -352,6 +391,7 @@ type is a string, or an object for unions and structures:
 | Syntax | Meaning |
 |---|---|
 | `string` `number` `boolean` `null` | primitives |
+| `any` | any value. It fits every type in both directions, with no warning. |
 | `OptionId` | a name defined in `types` |
 | `T[]` | a list of `T` |
 | `T?` | `T` or missing |
@@ -362,6 +402,11 @@ type is a string, or an object for unions and structures:
 
 In an object type, a field named `oneOf` is not possible, because `{ "oneOf": [...] }` means a
 union.
+
+`any` is for a port whose type is not worth naming. A `story` decision types its branches
+`any`, and a `flow` port can use it too. The viewer shows an `any` port as having no type. In a
+`full` file every port should name its real type, and `validate` gives an `untyped-port` notice
+for each `any`.
 
 Wires are checked by name first. A wire from a type to the same type is fine. A wire between
 different names is a warning even if the shapes match, because the meaning may differ:
@@ -384,11 +429,21 @@ A wire carries data from an output port to an input port.
 { "id": "w4", "from": "norm.email", "to": "save.email" }
 ```
 
+In a `story` or `flow` file, a wire can also join two blocks as a whole. Write the bare id of the
+block instead of `node.port`:
+
+```json
+{ "id": "w1", "from": "t-submit", "to": "check" }
+```
+
+One end can be a port and the other a bare id. A `story` decision names its branch on the way
+out, so the reader sees which way each wire goes: `"from": "check.yes"`.
+
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | string | Yes | Unique in its scope. |
-| `from` | string | Yes | An output port, written `node.port`. |
-| `to` | string | Yes | An input port, written `node.port`. |
+| `from` | string | Yes | An output port, written `node.port`, or a bare block id (see the rules). |
+| `to` | string | Yes | An input port, written `node.port`, or a bare block id (see the rules). |
 | `op` | `read` or `write` | No | For wires that touch a `state`: `write` stores into it, `read` takes from it. |
 | `draw` | `line` or `label` | No | How the viewer draws the wire. See below. |
 | `change` | string | No | A [design mark](#design-marks). |
@@ -397,16 +452,23 @@ A wire carries data from an output port to an input port.
 
 Rules:
 
-- `from` is an output and `to` is an input. The port must exist on the block, or `validate`
-  reports `unknown-port`. Use `node.port` for every block except a state.
-- A `state` is written by its bare id. `"to": "subscribers"` with `"op": "write"` stores a
-  value. `"from": "subscribers"` with `"op": "read"` takes the value out. Using `node.port` on a
-  state is an error (`state-port`), and so is using a bare id on any other kind (`missing-port`).
+- `from` is an output and `to` is an input. A port you name must exist on the block, or
+  `validate` reports `unknown-port`.
+- A `state` is written by its bare id at every level. `"to": "subscribers"` with
+  `"op": "write"` stores a value. `"from": "subscribers"` with `"op": "read"` takes the value
+  out. Using `node.port` on a state is an error (`state-port`).
+- In a `full` file, every other block is written `node.port`. A bare id on anything but a state
+  is an error (`missing-port`). In a `story` or `flow` file, a bare id joins the blocks as a
+  whole and carries no type.
+- A wire never ends on a group that has children, at any level. It ends on the child that
+  really sends or receives (error `wire-on-explored-group` otherwise).
 - Several wires may feed one input.
 - A wire can join blocks in different groups. You do not draw the group edges: the viewer works
   out the boundary ports.
 - A wire is checked against the types of its two ends. See
-  [Ports and the type syntax](#ports-and-the-type-syntax).
+  [Ports and the type syntax](#ports-and-the-type-syntax). In a `story` file, types are not
+  checked. In a `flow` file, they are checked only where both ends have a type other than
+  `any`.
 
 ### draw
 
@@ -428,14 +490,16 @@ An explored group has children (blocks that point to it with `parent`) and no po
 Wires connect the children directly to whatever they talk to, even outside the group.
 
 An unexplored group has no children yet. It stands for part of the subject that is not explained.
-Because there is nothing inside to wire to, it declares `inputs` and `outputs`, and wires use
-them: `"to": "audit.subscriber"`. Mark it with `"explored": false`.
+Mark it with `"explored": false`. In a `full` file there is nothing inside to wire to, so it
+declares `inputs` and `outputs`, and wires use them: `"to": "audit.subscriber"`. In a `story` or
+`flow` file it needs no ports: wires reach it by its bare id, `"to": "audit"`.
 
 To explore it, the agent:
 
 1. adds the children, with `parent` set to the group;
-2. rewires every wire that ended on `group.port` so it ends on the right child;
-3. removes the group's `inputs` and `outputs`;
+2. rewires every wire that ended on the group (`group.port`, or its bare id) so it ends on the
+   right child;
+3. removes the group's `inputs` and `outputs`, if it had any;
 4. drops `explored`.
 
 The rules `validate` enforces:
@@ -443,6 +507,7 @@ The rules `validate` enforces:
 | Situation | Issue |
 |---|---|
 | `explored: false` on a group that has children | error `unexplored-with-children` |
+| a wire that ends on a group with children by its bare id | error `wire-on-explored-group` |
 | ports on a group that is not marked `explored: false` | error `ports-on-explored-group` |
 | ports and children on the same group | error `group-ports-and-children` |
 | `parent` names a missing block | error `unknown-parent` |

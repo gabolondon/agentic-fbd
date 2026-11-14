@@ -7534,7 +7534,10 @@ var logic_schema_default = {
       type: "string"
     },
     version: {
-      const: "0.1"
+      enum: [
+        "0.1",
+        "0.2"
+      ]
     },
     subject: {
       $ref: "#/$defs/subject"
@@ -7701,6 +7704,14 @@ var logic_schema_default = {
         },
         focus: {
           $ref: "#/$defs/id"
+        },
+        detail: {
+          description: "How much the diagram shows: story (what happens), flow (how it works) or full (what data moves). Absent means full.",
+          enum: [
+            "story",
+            "flow",
+            "full"
+          ]
         }
       }
     },
@@ -8118,7 +8129,7 @@ var TOP_LEVEL_HOME = {
 function schemaHint(e) {
   const params = e.params;
   if (e.instancePath === "" && e.keyword === "type") {
-    return 'the file must be one JSON object: { "version": "0.1", "subject": {...}, "nodes": [], "wires": [] }';
+    return 'the file must be one JSON object: { "version": "0.2", "subject": {...}, "nodes": [], "wires": [] }';
   }
   switch (e.keyword) {
     case "additionalProperties":
@@ -8126,17 +8137,26 @@ function schemaHint(e) {
     case "required": {
       const field = params.missingProperty;
       if (e.instancePath !== "") return `add "${field}" to "${e.instancePath}"`;
-      if (field === "version") return 'set "version": "0.1"';
+      if (field === "version") return 'set "version": "0.2"';
       if (field === "subject") return `add ${SUBJECT_SHAPE}`;
       return `add "${field}": [] at the top level`;
     }
+    // `version` is an enum since 0.2 was added; keep the hint either way.
     case "const":
-      return e.instancePath === "/version" ? 'set "version": "0.1"' : void 0;
+    case "enum":
+      return e.instancePath === "/version" ? 'set "version": "0.2"' : void 0;
     case "type":
       return e.instancePath === "/subject" ? `make it an object: ${SUBJECT_SHAPE}` : void 0;
     default:
       return void 0;
   }
+}
+
+// packages/core/src/detail.ts
+var DETAILS = ["story", "flow", "full"];
+var STORY_MAX_BLOCKS = 12;
+function detailOf(doc) {
+  return doc.subject.detail ?? "full";
 }
 
 // packages/core/src/model.ts
@@ -8174,7 +8194,7 @@ function childrenOf(scope, groupId) {
 }
 
 // packages/core/src/types/parse.ts
-var PRIMITIVES = /* @__PURE__ */ new Set(["string", "number", "boolean", "null"]);
+var PRIMITIVES = /* @__PURE__ */ new Set(["string", "number", "boolean", "null", "any"]);
 var IDENT = /^[A-Za-z_$][\w$]*$/;
 function parseType(expr) {
   if (typeof expr === "string") return parseString(expr.trim());
@@ -8283,6 +8303,12 @@ function namesIn(expr) {
   walk(parseType(expr));
   return [...out];
 }
+function isAny(expr) {
+  return isAnyNode(parseType(expr));
+}
+function isAnyNode(t) {
+  return t.k === "prim" && t.name === "any";
+}
 var Resolver = class {
   constructor(types) {
     this.types = types;
@@ -8313,6 +8339,9 @@ function check2(s, t, env, depth) {
   if (depth > MAX_DEPTH) return "unknown";
   if (s.k === "unknown" || t.k === "unknown") return "unknown";
   const next = depth + 1;
+  if (isAnyNode(s) || isAnyNode(t)) return "ok";
+  if (t.k === "opt" && isAnyNode(t.of)) return "ok";
+  if (s.k === "opt" && isAnyNode(s.of)) return "ok";
   if (t.k === "opt") return check2(s.k === "opt" ? s.of : s, t.of, env, next);
   if (s.k === "opt") {
     const r = check2(s.of, t, env, next);
@@ -8368,6 +8397,103 @@ function check2(s, t, env, depth) {
   }
 }
 
+// packages/core/src/validate/detail.ts
+var NEEDS_CODE = /* @__PURE__ */ new Set(["function", "group", "external"]);
+function listIds(ids) {
+  return ids.length > 6 ? `${ids.slice(0, 6).join(", ")} and ${ids.length - 6} more` : ids.join(", ");
+}
+function checkDetail(doc) {
+  const detail = detailOf(doc);
+  const issues = [];
+  if (detail === "story") {
+    checkLevelSize(doc, issues);
+    checkAboveDetail(doc, issues);
+    checkMissingCode(doc, issues);
+  } else if (detail === "full") {
+    checkUntypedPorts(doc, issues);
+  }
+  return issues;
+}
+function checkLevelSize(doc, issues) {
+  const counts = /* @__PURE__ */ new Map();
+  for (const n of doc.nodes) {
+    if (n.kind === "pin") continue;
+    const level = n.parent ?? "";
+    counts.set(level, (counts.get(level) ?? 0) + 1);
+  }
+  for (const [level, count] of counts) {
+    if (count <= STORY_MAX_BLOCKS) continue;
+    const where2 = level === "" ? "the top level" : `group "${level}"`;
+    issues.push({
+      level: "notice",
+      code: "too-many-blocks",
+      path: level,
+      message: `${where2} has ${count} blocks; a story level shows at most ${STORY_MAX_BLOCKS}`,
+      hint: "move related blocks into an unexplored group so each level keeps 12 or fewer"
+    });
+  }
+}
+function checkAboveDetail(doc, issues) {
+  const found = [];
+  const paths = [];
+  const add = (what, path) => {
+    found.push(what);
+    paths.push(path);
+  };
+  if (Object.keys(doc.types ?? {}).length) add("types", "types");
+  if (Object.keys(doc.typeInfo ?? {}).length) add("typeInfo", "typeInfo");
+  if (Object.keys(doc.blockTypes ?? {}).length) add("blockTypes", "blockTypes");
+  for (const n of doc.nodes) {
+    if (Object.keys(n.inputs ?? {}).length) add(`inputs on ${n.id}`, n.id);
+    if (n.kind !== "decision" && Object.keys(n.outputs ?? {}).length) add(`outputs on ${n.id}`, n.id);
+  }
+  if (!found.length) return;
+  issues.push({
+    level: "notice",
+    code: "above-detail",
+    path: paths[0],
+    message: `this story file holds content above its level: ${listIds(found)}`,
+    hint: 'remove it, or raise "subject.detail" to "flow"'
+  });
+}
+function checkMissingCode(doc, issues) {
+  const ids = doc.nodes.filter((n) => NEEDS_CODE.has(n.kind) && n.code === void 0 && n.ref === void 0).map((n) => n.id);
+  if (!ids.length) return;
+  issues.push({
+    level: "notice",
+    code: "missing-code",
+    path: ids[0],
+    message: `${ids.length} block(s) have no "code" or "ref" (where it lives in the repo): ${listIds(ids)}`,
+    hint: 'add "code" (a file) or "ref" (a folder) to each so the reader can find it'
+  });
+}
+function checkUntypedPorts(doc, issues) {
+  const ports = [];
+  const scan = (prefix, owner, list) => {
+    for (const [port, type] of Object.entries(list ?? {})) if (isAny(type)) ports.push(`${prefix}${owner}.${port}`);
+  };
+  const visit = (nodes, prefix) => {
+    for (const n of nodes) {
+      scan(prefix, n.id, n.inputs);
+      scan(prefix, n.id, n.outputs);
+    }
+  };
+  visit(doc.nodes, "");
+  for (const [name, type] of Object.entries(doc.blockTypes ?? {})) {
+    scan("", name, type.inputs);
+    scan("", name, type.outputs);
+    visit(type.body?.nodes ?? [], `${name}/`);
+  }
+  if (!ports.length) return;
+  issues.push({
+    level: "notice",
+    code: "untyped-port",
+    path: ports[0].split(".")[0],
+    message: `${ports.length} port(s) are typed "any": ${listIds(ports)}`,
+    hint: 'replace "any" with the type each port really carries'
+  });
+}
+
 // packages/core/src/validate/similar.ts
 var MIN_SUBSTRING = 2;
 function distance(a, b) {
@@ -8400,23 +8526,25 @@ function checkIntegrity(doc) {
   const types = doc.types ?? {};
   const blockTypes = doc.blockTypes ?? {};
   const root = rootScope(doc);
+  const detail = detailOf(doc);
   checkRootIds(doc, issues);
-  checkScope(doc, root, issues);
+  checkScope(doc, root, detail, issues);
   checkWiring(root, issues);
   for (const [name, type] of Object.entries(blockTypes)) {
     const body = bodyScope(name, type);
     if (!body) continue;
     checkUnique(body.nodes, body.wires, `blockTypes/${name}/body`, issues);
-    checkScope(doc, body, issues);
+    checkScope(doc, body, detail, issues);
     checkPins(name, type.inputs, type.outputs, body, issues);
   }
   checkBodyCycles(doc, issues);
   checkRisks(doc, root, issues);
   checkFocus(doc, root, issues);
-  checkTypeNames(doc, types, issues);
+  if (detail !== "story") checkTypeNames(doc, types, issues);
   checkTypeInfo(doc, types, issues);
-  checkStores(doc, issues);
-  checkExplanations(doc, issues);
+  checkStores(doc, detail, issues);
+  checkExplanations(doc, detail, issues);
+  issues.push(...checkDetail(doc));
   return issues;
 }
 function checkTypeInfo(doc, types, issues) {
@@ -8424,7 +8552,7 @@ function checkTypeInfo(doc, types, issues) {
     if (!(name in types)) err(issues, "unknown-type-info", `typeInfo/${name}`, `typeInfo "${name}" describes a type that is not in "types"`);
   }
 }
-function checkStores(doc, issues) {
+function checkStores(doc, detail, issues) {
   const noStore = [];
   const visit = (nodes, prefix) => {
     const states = nodes.filter((n) => n.kind === "state");
@@ -8445,15 +8573,18 @@ function checkStores(doc, issues) {
   };
   visit(doc.nodes, "");
   for (const [name, type] of Object.entries(doc.blockTypes ?? {})) visit(type.body?.nodes ?? [], `${name}/`);
-  if (noStore.length) {
-    issues.push({ level: "notice", code: "missing-store", path: noStore[0], message: `${noStore.length} state(s) have no "store" (where the data lives): ${listIds(noStore)}` });
+  if (noStore.length && detail !== "story") {
+    issues.push({
+      level: "notice",
+      code: "missing-store",
+      path: noStore[0],
+      message: `${noStore.length} state(s) have no "store" (where the data lives): ${listIds(noStore)}`,
+      hint: 'add "store" to each state: where the data lives and how long it lasts'
+    });
   }
 }
-function listIds(ids) {
-  return ids.length > 6 ? `${ids.slice(0, 6).join(", ")} and ${ids.length - 6} more` : ids.join(", ");
-}
 var NEEDS_LOGIC = /* @__PURE__ */ new Set(["function", "decision"]);
-function checkExplanations(doc, issues) {
+function checkExplanations(doc, detail, issues) {
   const noDesc = [];
   const noLogic = [];
   const visit = (nodes, prefix) => {
@@ -8473,8 +8604,14 @@ function checkExplanations(doc, issues) {
   if (noDesc.length) {
     issues.push({ level: "notice", code: "missing-desc", path: noDesc[0], message: `${noDesc.length} block(s) have no "desc" (what it does): ${list(noDesc)}` });
   }
-  if (noLogic.length) {
-    issues.push({ level: "notice", code: "missing-logic", path: noLogic[0], message: `${noLogic.length} block(s) have no "logic" guide (how it works): ${list(noLogic)}` });
+  if (noLogic.length && detail !== "story") {
+    issues.push({
+      level: "notice",
+      code: "missing-logic",
+      path: noLogic[0],
+      message: `${noLogic.length} block(s) have no "logic" guide (how it works): ${list(noLogic)}`,
+      hint: 'add "logic" to each: the steps it takes, in order'
+    });
   }
 }
 function wiredIds(scope, ends) {
@@ -8530,10 +8667,10 @@ function checkUnique(nodes, wires, path, issues) {
 function where(scope, id) {
   return scope.name ? `${scope.name}/${id}` : id;
 }
-function checkScope(doc, scope, issues) {
+function checkScope(doc, scope, detail, issues) {
   for (const node of scope.nodes) checkNode(doc, scope, node, issues);
   checkParentCycles(scope, issues);
-  for (const wire of scope.wires) checkWire(doc, scope, wire, issues);
+  for (const wire of scope.wires) checkWire(doc, scope, wire, detail, issues);
 }
 function checkNode(doc, scope, node, issues) {
   const at = where(scope, node.id);
@@ -8585,29 +8722,32 @@ function checkParentCycles(scope, issues) {
     }
   }
 }
-function checkWire(doc, scope, wire, issues) {
+function checkWire(doc, scope, wire, detail, issues) {
   const at = where(scope, wire.id);
   const removed = wire.change === "removed";
-  const from = resolveEnd(doc, scope, wire.from, "outputs", removed, at, "from", issues);
-  const to = resolveEnd(doc, scope, wire.to, "inputs", removed, at, "to", issues);
-  if (wire.before?.from) resolveEnd(doc, scope, wire.before.from, "outputs", true, at, "before.from", issues);
-  if (wire.before?.to) resolveEnd(doc, scope, wire.before.to, "inputs", true, at, "before.to", issues);
-  if (!from || !to || removed) return;
+  const ctx = { doc, scope, detail, at, issues };
+  const from = resolveEnd(ctx, wire.from, "outputs", removed, "from");
+  const to = resolveEnd(ctx, wire.to, "inputs", removed, "to");
+  if (wire.before?.from) resolveEnd(ctx, wire.before.from, "outputs", true, "before.from");
+  if (wire.before?.to) resolveEnd(ctx, wire.before.to, "inputs", true, "before.to");
+  if (!from || !to || removed || detail === "story") return;
   if (from.type === void 0 || to.type === void 0) return;
   const result = compat(from.type, to.type, doc.types ?? {});
   const shown = `${typeToString(parseType(from.type))} -> ${typeToString(parseType(to.type))}`;
   if (result === "error") {
-    err(issues, "type-mismatch", at, `wire "${at}" (${wire.from} -> ${wire.to}) connects incompatible types: ${shown}`);
+    err(issues, "type-mismatch", at, `wire "${at}" (${wire.from} -> ${wire.to}) connects incompatible types: ${shown}`, "change the type on one side, or wire it to a port whose type fits");
   } else if (result === "warning") {
     issues.push({
       level: "warning",
       code: "type-meaning",
       path: at,
-      message: `wire "${at}" (${wire.from} -> ${wire.to}) fits by shape but the types differ in meaning: ${shown}`
+      message: `wire "${at}" (${wire.from} -> ${wire.to}) fits by shape but the types differ in meaning: ${shown}`,
+      hint: "use the same named type on both ends if they mean the same thing, otherwise rewire"
     });
   }
 }
-function resolveEnd(doc, scope, ref, side, withBefore, at, field, issues) {
+function resolveEnd(ctx, ref, side, withBefore, field) {
+  const { doc, scope, detail, at, issues } = ctx;
   const end = parseEndpoint(ref);
   const node = scope.byId.get(end.node);
   if (!node) {
@@ -8618,6 +8758,13 @@ function resolveEnd(doc, scope, ref, side, withBefore, at, field, issues) {
     return null;
   }
   if (end.port === void 0) {
+    const children = node.kind === "group" ? childrenOf(scope, node.id) : [];
+    if (children.length) {
+      const hint = `wire it to the child that sends or receives: ${listIds(children.map((c) => c.id))}`;
+      err(issues, "wire-on-explored-group", at, `wire "${at}" ${field} "${ref}": group "${node.id}" has children; a wire ends on one of them, not on the group`, hint);
+      return null;
+    }
+    if (node.kind !== "state" && detail !== "full") return { type: void 0 };
     if (node.kind !== "state") {
       const known = Object.keys(portsOf(doc, node, side, withBefore));
       const hint = known.length ? `use "${node.id}.<port>"; ${side} of ${node.id}: ${known.join(", ")}` : `declare "${side}" on ${node.id}, then use "${node.id}.<port>"`;
@@ -8723,7 +8870,8 @@ function checkTypeNames(doc, types, issues) {
       level: "notice",
       code: "undefined-type",
       path: `types/${name}`,
-      message: `type "${name}" is not defined in "types"; it is treated as opaque`
+      message: `type "${name}" is not defined in "types"; it is treated as opaque`,
+      hint: `add "${name}" to "types", or use a built-in type`
     });
   }
 }
@@ -8904,31 +9052,37 @@ function checkLinks(doc, file) {
 
 // packages/cli/src/starter.ts
 var PLACEHOLDER = "TODO";
-function starterDoc(shape, id = "subject") {
+function starterDoc(shape, id = "subject", detail = "full") {
+  const level = shape === "overview" ? "story" : detail;
   const subject = {
     id,
     title: `${PLACEHOLDER}: name of the feature or flow`,
     intent: `${PLACEHOLDER}: what this diagram should help you understand or decide`,
-    mode: "understand"
+    mode: "understand",
+    detail: level
   };
+  const port = () => ({ value: level === "flow" ? "any" : "string" });
+  const ports = (inputs, outputs) => level === "story" ? {} : { ...inputs ? { inputs: port() } : {}, ...outputs ? { outputs: port() } : {} };
+  const end = (node) => level === "story" ? node : `${node}.value`;
+  const chain = (ids) => ids.slice(1).map((to, i) => ({ id: `w${i + 1}`, from: end(ids[i]), to: end(to) }));
   const start = {
     id: "start",
     kind: "trigger",
     label: `${PLACEHOLDER}: what starts this flow`,
     desc: `${PLACEHOLDER}: who or what triggers it, and when`,
     source: "user",
-    outputs: { value: "string" }
+    ...ports(false, true)
   };
   const done = {
     id: "done",
     kind: "result",
     label: `${PLACEHOLDER}: what the flow produces`,
     desc: `${PLACEHOLDER}: where the outcome goes or what the caller sees`,
-    inputs: { value: "string" }
+    ...ports(true, false)
   };
   if (shape === "understand") {
     return {
-      version: "0.1",
+      version: "0.2",
       subject,
       nodes: [
         start,
@@ -8937,16 +9091,15 @@ function starterDoc(shape, id = "subject") {
           kind: "function",
           label: `${PLACEHOLDER}: what this step does`,
           desc: `${PLACEHOLDER}: what the step does, in one or two sentences`,
-          logic: [`${PLACEHOLDER}: first thing the step does`, `${PLACEHOLDER}: next thing the step does`],
-          inputs: { value: "string" },
-          outputs: { value: "string" }
+          // A story stops at what a block does; how it works starts at flow.
+          ...level === "story" ? {} : { logic: [`${PLACEHOLDER}: first thing the step does`, `${PLACEHOLDER}: next thing the step does`] },
+          ...ports(true, true),
+          // A story points at the code where flow and full describe ports.
+          ...level === "story" ? { code: { file: `${PLACEHOLDER}: path of the file this step lives in` } } : {}
         },
         done
       ],
-      wires: [
-        { id: "w1", from: "start.value", to: "step.value" },
-        { id: "w2", from: "step.value", to: "done.value" }
-      ]
+      wires: chain(["start", "step", "done"])
     };
   }
   const system = (name, label) => ({
@@ -8955,18 +9108,13 @@ function starterDoc(shape, id = "subject") {
     label: `${PLACEHOLDER}: ${label}`,
     desc: `${PLACEHOLDER}: what this system or module is responsible for`,
     explored: false,
-    inputs: { value: "string" },
-    outputs: { value: "string" }
+    ref: `${PLACEHOLDER}: its folder, for example apps/api/`
   });
   return {
-    version: "0.1",
+    version: "0.2",
     subject,
     nodes: [start, system("system-a", "first system or module"), system("system-b", "second system or module"), done],
-    wires: [
-      { id: "w1", from: "start.value", to: "system-a.value" },
-      { id: "w2", from: "system-a.value", to: "system-b.value" },
-      { id: "w3", from: "system-b.value", to: "done.value" }
-    ]
+    wires: chain(["start", "system-a", "system-b", "done"])
   };
 }
 
@@ -9010,13 +9158,14 @@ function openBrowser(url) {
 import { basename as basename2 } from "node:path";
 var GROUP_THRESHOLD = 10;
 var EXAMPLES_PER_GROUP = 3;
-var CODE_ORDER = ["json", "read", "schema", "duplicate-id", "unknown-node", "missing-port", "unknown-port", "unwired-block"];
+var CODE_ORDER = ["json", "read", "schema", "duplicate-id", "unknown-node", "missing-port", "wire-on-explored-group", "unknown-port", "unwired-block"];
 var LEVEL_ORDER = ["error", "warning", "notice"];
 function formatReport(report) {
   const count = (level) => report.issues.filter((i) => i.level === level).length;
   const parts = [plural(count("error"), "error"), plural(count("warning"), "warning"), plural(count("notice"), "notice")];
   const summary = parts.filter((p) => !p.startsWith("0 ")).join(", ") || "no issues";
-  const lines = [`${report.valid ? "ok  " : "FAIL"} ${basename2(report.file)}: ${summary}`];
+  const name = report.detail ? `${basename2(report.file)} (${report.detail})` : basename2(report.file);
+  const lines = [`${report.valid ? "ok  " : "FAIL"} ${name}: ${summary}`];
   if (report.issues.length <= GROUP_THRESHOLD) {
     for (const issue of report.issues) {
       lines.push(`  ${issue.level.padEnd(7)} [${issue.code}] ${issue.message}`);
@@ -9436,7 +9585,7 @@ function staticPath(root, url) {
 var USAGE = `agentic-fbd \u2014 logic diagrams for humans and coding agents
 
 Usage:
-  agentic-fbd new <file.logic.json> [--overview]
+  agentic-fbd new <file.logic.json> [--detail story|flow|full] [--overview]
   agentic-fbd validate <file.logic.json>... [--check-code <repo-root>] [--json]
   agentic-fbd open <file.logic.json> [--port <n>] [--no-open]
 
@@ -9503,7 +9652,7 @@ function subjectIdFor(file) {
 }
 register({
   name: "new",
-  valued: [],
+  valued: ["detail"],
   switches: ["overview"],
   run(args, io) {
     const [file, ...extra] = args.positional;
@@ -9517,7 +9666,22 @@ ${USAGE}`);
       io.err(`${file} already exists`);
       return 2;
     }
-    const doc = starterDoc(args.flags.has("overview") ? "overview" : "understand", subjectIdFor(file));
+    const detailFlag = args.flags.get("detail");
+    if (detailFlag !== void 0 && !DETAILS.includes(detailFlag)) {
+      io.err(`--detail must be story, flow or full
+
+${USAGE}`);
+      return 2;
+    }
+    const overview = args.flags.has("overview");
+    if (overview && detailFlag !== void 0 && detailFlag !== "story") {
+      io.err(`--overview is always story detail; drop --detail or use --detail story
+
+${USAGE}`);
+      return 2;
+    }
+    const detail = detailFlag ?? "full";
+    const doc = starterDoc(overview ? "overview" : "understand", subjectIdFor(file), detail);
     mkdirSync(dirname4(resolve4(file)), { recursive: true });
     writeFileSync(file, `${JSON.stringify(doc, null, 2)}
 `);
@@ -9605,7 +9769,12 @@ function validateFile(file, repoRoot) {
   if (result.doc) issues.push(...checkPlaceholders(result.doc));
   if (result.doc) issues.push(...checkLinks(result.doc, resolve4(file)));
   if (repoRoot && result.doc) issues.push(...checkCode(result.doc, resolve4(repoRoot)));
-  return { file, valid: issues.every((i) => i.level !== "error"), issues };
+  return {
+    file,
+    valid: issues.every((i) => i.level !== "error"),
+    issues,
+    ...result.doc ? { detail: detailOf(result.doc) } : {}
+  };
 }
 
 // packages/cli/src/index.ts

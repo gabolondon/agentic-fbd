@@ -48,6 +48,15 @@ They chain: understand an area first, then design on the same diagram. After the
 implemented, the diagram is folded back into an Understand diagram and committed next to the
 code.
 
+## Three levels of detail
+
+A diagram is written at one of three levels: **story** (what happens, in order, in a handful of
+blocks), **flow** (how it works: decisions, steps and state) or **full** (every wire carries a
+named, checked type). Claude picks the lowest level that answers your question, tells you which
+one it used, and gives you the message that adds detail, such as
+`Raise logic/authorization.logic.json to flow detail`. The **Detail** dial in the viewer shows a
+diagram at a lower level without changing the file.
+
 ![An understand diagram with an unexplored group and a ready-to-copy request for the agent](docs/images/viewer-understand.png)
 
 ## Install
@@ -80,6 +89,7 @@ Ask Claude Code in plain words:
 - "Explain how authorization works here, with a logic diagram."
 - "Design adding an 'Other' option to the questionnaire as a logic diagram before we plan it."
 - "Go one layer deeper into the token check."
+- "Raise logic/authorization.logic.json to flow detail."
 
 Claude writes `logic/<subject>.logic.json` in your repo, validates it, and opens the viewer.
 Ask for changes in the chat and the viewer updates live. For a design with non-trivial logic that
@@ -94,13 +104,15 @@ simple tasks it doesn't offer it at all.
   how the skill is organized, the files it writes, the edit loop with the viewer.
 - [The viewer](docs/viewer.md): every panel and control, editing, Copy for agent, arranging by
   hand.
-- [Blocks, wires and types](docs/blocks.md): every block kind and field, with a complete example.
-- [CLI](docs/cli.md): `new`, `validate` and `open`, exit codes, and every issue code.
+- [Blocks, wires and types](docs/blocks.md): the detail levels, every block kind and field, with
+  a complete example.
+- [CLI](docs/cli.md): `new`, `validate` and `open`, exit codes, and every issue code with the
+  detail levels it applies to.
 
 The format is one JSON file per subject, with no coordinates; the viewer lays everything out.
 The exact grammar is in [`format.md`](skills/agentic-fbd/references/format.md), the JSON Schema
-in [`logic.schema.json`](skills/agentic-fbd/references/logic.schema.json), and two complete
-diagrams in [`skills/agentic-fbd/examples/`](skills/agentic-fbd/examples/). The design document
+in [`logic.schema.json`](skills/agentic-fbd/references/logic.schema.json), and three complete
+diagrams (two at `full` detail, one at `story`) in [`skills/agentic-fbd/examples/`](skills/agentic-fbd/examples/). The design document
 is [`docs/superpowers/specs/2026-10-18-logic-builder-design.md`](docs/superpowers/specs/2026-10-18-logic-builder-design.md).
 
 ## Contributing

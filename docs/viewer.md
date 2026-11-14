@@ -23,8 +23,11 @@ a change in the chat, the diagram updates in front of you. The [CLI page](cli.md
 flags (`--port`, `--no-open`). How the agent decides when to write or offer a diagram is on the
 [skill page](skill.md).
 
-The address keeps the level, the Before/After choice and the diagram you are looking at
-(`#/group-id?mode=before&file=other.logic.json`), so a reload puts you back where you were.
+The address keeps the level, the Before/After choice, the diagram you are looking at and the
+position of the **Detail** dial (`#/group-id?mode=before&file=other.logic.json&detail=flow`), so
+a reload puts you back where you were. An address that asks for more detail than the file has,
+such as an old link to a file that was written again at a lower level, shows the file at its own
+level.
 
 ## The screen
 
@@ -76,7 +79,8 @@ From left to right:
 | Level name (bold) | The level you are on. At the top it reads **Overview**. |
 | **offline** | Shown when the viewer lost its connection to the local server. The diagram on screen is the last one it received. |
 | **layout not saved** | Shown when the arrangement you made by hand could not be written. It is kept until you reload. |
-| **Auto layout** | Shown only when the current level has positions you set by hand. Goes back to the automatic arrangement. |
+| **Auto layout** | Shown only when the current level has positions you set by hand, and the **Detail** dial is on the file's own level. Goes back to the automatic arrangement. |
+| **Story** / **Flow** / **Full** | The **Detail** dial: how much of the diagram is on screen. It starts on the level the file was written at. See [Detail](#detail). |
 | **Before** / **After** | Shown only for a Design diagram. See [Before and After](#before-and-after). |
 | **Risks** and a count | Shown only when the diagram has risks. The count is the number of open risks. Click to open the risk list. |
 
@@ -105,6 +109,46 @@ hold a level of its own.
 When a level opens, the view fits to it. It never zooms out so far that labels are unreadable.
 The zoom buttons in the bottom left are zoom in, zoom out and fit view.
 
+### Detail
+
+Every diagram is written at one of three [detail levels](blocks.md#detail-levels): **Story**
+(what happens, in order), **Flow** (how it works, with decisions and state) or **Full** (the
+typed data on every wire). The **Detail** dial in the top bar shows the three of them. It starts
+on the file's own level.
+
+**A level at or below the file's** is a view of the same file. Click it to see less of the
+diagram without changing the file. A Full diagram can be read as a Flow or a Story, and a Flow
+diagram as a Story:
+
+| On screen | Story | Flow | Full |
+|---|---|---|---|
+| Ports | Hidden. A decision keeps its branch names. | Names | Names |
+| Wires | One per pair of blocks | As written | As written |
+| Types, type colors, type warnings, types in wire tooltips | Hidden | Hidden | Shown |
+| Groups | Always closed. Double-click one to open it as a level of its own. | Drawn inline when the level is small enough | Drawn inline when the level is small enough |
+| Block panel | **What it does**, **Code**, **Risks**, **Note for agent** | Adds **How it works**, the trigger's **Context**, **Where it lives** for a state, and the **Inputs** and **Outputs** port names | Adds the types and the **Data** box, which takes the place of the port lists and **Where it lives** |
+| Change marks and risk dots | Shown | Shown | Shown |
+
+Changing the level clears the selection and the highlight and closes the side panel. A type that
+is `any` is shown as no type at every level.
+
+**A level above the file's** cannot be shown, because the file does not hold that detail. Its
+label is shown in a muted color. Clicking it opens a small popover under the dial: **This
+diagram was written at Story detail. Ask the agent to add more:**, then the request and a
+**Copy for agent** button. The request names the file and the level:
+
+```text
+Raise logic/newsletter.logic.json to flow detail
+```
+
+Paste it into Claude Code. The agent adds the detail to the same file, and the viewer reloads.
+The popover closes with **Esc**, with a click outside it, or with a second click on the same
+level.
+
+If you have not moved the dial, it follows the file: when the agent raises the file to Flow, the
+dial moves to Flow. If you set it yourself, it stays where you put it. Opening another diagram
+starts it again on that diagram's own level.
+
 ### Blocks on the canvas
 
 Each block has a kind icon, a name, and its input ports on the left and output ports on the
@@ -121,12 +165,12 @@ right. A state is drawn as a store with its own shape. Small marks can appear on
 ### Wires
 
 - **Hover** a wire to see a tooltip: the type name, its full shape, whether it reads or writes a
-  state, and where it goes (`from → to`). If several wires are drawn as one line, the tooltip
+  state, and where it goes (`from → to`). Below **Full** detail the tooltip has no type. If several wires are drawn as one line, the tooltip
   adds `(+N more)`. It also says when a wire is removed by the change, when the types fit by
   shape but differ in meaning (**Fits by shape, but the types differ in meaning.**, with a
   **!** on the wire), and when they are incompatible (**Incompatible types.**).
 - **Click** a wire to open its panel. It shows the wire's name (`from → to`), what it
-  **Carries** (the type, which can be expanded to its fields), its **Operation** when it reads
+  **Carries** (the type, which can be expanded to its fields, at **Full** detail only), its **Operation** when it reads
   or writes a state, and a **Note for agent**. In the After view you can also remove it. See
   [Changing a diagram](#changing-a-diagram).
 
@@ -149,12 +193,14 @@ Click a block to open its panel on the right. Sections appear only when they hav
   a tag next to the name says **new**, **modified**, **removed** or **affected** in the After
   view.
 - **What it does**: a one-line description.
-- **How it works**: the steps, in order.
+- **How it works**: the steps, in order. Not shown at **Story** detail.
 - **Explained in another diagram**: a button **Open <file> › <block> ↗** that follows the link. See
   [Linked diagrams](#linked-diagrams).
 - **Context** (triggers only): the trigger's **source** and its context keys, such as `from` and
-  `modes`.
-- **Data**: what the block reads and writes. See [the Data box](#the-data-box).
+  `modes`. Not shown at **Story** detail.
+- **Where it lives** (states only, at **Flow** detail): where the data is kept.
+- **Inputs** and **Outputs** (at **Flow** detail): the names of the block's ports.
+- **Data**: what the block reads and writes, at **Full** detail. See [the Data box](#the-data-box).
 - **Code**: the file, and the function, the block maps to.
 - **What changes**: Design only. The note on what is different, plus **Inputs before** and
   **Outputs before** when ports changed.
@@ -178,7 +224,7 @@ The **copy icon** at the top of a block or wire panel is **Copy reference for ag
 ### The Data box
 
 Under the explanation, a **Data** box tells you what the block reads and writes, with types,
-fields and where the data lives. It starts collapsed, and so does every section inside it. It
+fields and where the data lives. It is shown when the **Detail** dial is on **Full**. It starts collapsed, and so does every section inside it. It
 does not remember what you opened.
 
 The header shows a summary and opens or closes the box. The contents depend on the block:
@@ -238,7 +284,8 @@ A large subject can be split into one diagram per system, linked with `see`. A b
 Claude explains a subject one layer at a time. A group it hasn't opened yet is an **unexplored
 group**. It is drawn hatched, with **unexplored** on it, and its ports are the ones the diagram
 declares. Click it, or double-click it, to open its panel. It shows the group's description, its
-**Inputs** and **Outputs**, and a **Request for the agent**: a one-line prompt
+**Inputs** and **Outputs** (with types at **Full**, names only at **Flow**, none at **Story**),
+and a **Request for the agent**: a one-line prompt
 (`Explain "Authorization" (authz) in logic/auth-gate.logic.json`). **Copy for agent** copies the
 prompt. Paste it into Claude Code and the group fills in.
 
@@ -327,13 +374,14 @@ saved. Paste the text into Claude Code. The bar goes away after 20 seconds, or w
 another edit, so copy the request right after you save. If a review file was kept, the bar adds
 **The other version is in `<name>.review.json` for the agent to review.**
 
-The button called **Copy for agent** appears in two places, and each one copies something
+The button called **Copy for agent** appears in three places, and each one copies something
 different:
 
 | Where | What it copies |
 |---|---|
 | The **Saved** bar | The request to implement your edits, as above. |
 | The panel of an unexplored group | The request to explain that group. |
+| The popover of the **Detail** dial | The request to raise the file to that level (see [Detail](#detail)). |
 
 A third way to hand something to the agent, **Copy reference for agent**, points at blocks and
 wires instead of asking for a change (see below).
@@ -371,8 +419,12 @@ The automatic layout is a good start, but you can tidy a level.
   can be made straight.
 - Select several blocks and drag them together. They don't snap.
 - Positions are saved when you drop, per level, in `<name>.layout.json`.
+- Positions are saved, and applied, only when the **Detail** dial is on the file's own level.
+  At a lower level the blocks and their sizes are different, so the layout is automatic. You can
+  still drag blocks there, and the arrangement lasts until you reload.
 - **Auto layout** (top bar) drops the saved positions of the level you are on and lays it out
-  again. It appears only when that level has saved positions.
+  again. It appears only when that level has saved positions and the dial is on the file's own
+  level.
 
 Blocks the layout file doesn't know yet (the agent added them) are placed next to their
 neighbors, where they cover nothing.
@@ -405,7 +457,8 @@ the folder.
 | Click a wire | Opens its panel. |
 | Hover a wire | Shows its type and ends. |
 | Click the canvas background | Closes the panel (not the Risks list) and clears the highlight. |
-| **Esc** | Clears the selection, then closes the panel, then goes up one level. |
+| **Esc** | Clears the selection, then closes the panel, then goes up one level. With the **Detail** popover open, it closes only the popover. |
+| Click **Story**, **Flow** or **Full** | Shows the diagram at that detail, or, above the file's own level, opens the popover with the request for the agent. |
 | Shift-click, Cmd-click or Ctrl-click a block | Adds it to the selection. |
 | Shift-drag on the background | Selects the blocks in the box. |
 | **Cmd+A** / **Ctrl+A** | Selects every block in the level. |

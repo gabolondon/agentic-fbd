@@ -60,10 +60,32 @@ Claude does this, in order:
 The CLI also tries to open the URL in your default browser. If no browser opens, paste the URL
 yourself.
 
+### How much detail
+
+A diagram is written at one of three detail levels, and Claude picks the lowest one that answers
+your question:
+
+- **story**: what happens, in order, in a handful of blocks. This is the default for "explain"
+  and for a repo overview, and what you get when you say "quick" or "simple".
+- **flow**: how it works, with the decisions, the steps of each block and where state lives. The
+  default for a design, and for "in detail" or "step by step".
+- **full**: every wire carries a named, checked type. Use it when the data shapes matter.
+
+Claude tells you the level when it shows the diagram, with the message that adds detail, for
+example:
+
+```text
+Raise logic/authorization.logic.json to flow detail
+```
+
+Claude edits the same file; it does not start a new one. To see less, set the **Detail** dial in
+the viewer's top bar to a lower level. Clicking a level above the file's shows this same message,
+with a **Copy for agent** button. See [Detail levels](blocks.md#detail-levels).
+
 The top level is a short story: a few triggers, one group per system or stage, and the final
 results. Each block is a real piece of code (a handler, a function, a store, an endpoint) and
-points at it. Click a block to read what it does, how it works step by step, and the code it
-maps to. The viewer is described in [viewer.md](viewer.md). The kinds of blocks and how they
+points at it. Click a block to read what it does and the code it maps to, and, above `story`
+detail, how it works step by step. The viewer is described in [viewer.md](viewer.md). The kinds of blocks and how they
 connect are in [blocks.md](blocks.md).
 
 A finished example is in
@@ -233,13 +255,14 @@ Other messages from `open`:
 wrongly. Warnings and notices never make a file invalid. For example:
 
 ```text
-FAIL bad.logic.json: 1 error, 1 notice
+FAIL bad.logic.json (full): 1 error, 1 notice
   error   [unknown-node] wire "w1" to "save.input": node "save" does not exist
            fix: add a node with id "save", or fix the wire
   notice  [undefined-type] type "Missing" is not defined in "types"; it is treated as opaque
+           fix: add "Missing" to "types", or use a built-in type
 ```
 
-Each issue shows the level, the issue code in brackets and what is wrong. Many also have a
+The first line names the file's detail level in parentheses. Each issue shows the severity, the issue code in brackets and what is wrong. Many also have a
 `fix:` line that says what to change. With more than ten issues, `validate` groups them by code
 and shows the root causes first (see [cli.md](cli.md#many-issues)). Claude fixes errors
 itself and reruns `validate` before it gives you a URL, so you should rarely see one. If you
