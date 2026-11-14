@@ -1,11 +1,13 @@
 # Checklist before every validate
 
 Answer each line yes or no. Fix every no, then run `$CLI validate <file>`.
+This list is for `flow` and `full` (at `flow`, bare block ids, `any` ports and portless
+unexplored groups are fine). A `story` file has its own list in `references/story.md`.
 
 ## Shape of the file
 - Top-level keys are only `version`, `subject`, `types`, `typeInfo`, `blockTypes`, `nodes`,
   `wires`, `risks`, `$schema`? (Not `title`, `description`, `layers`, `meta`.)
-- `"version": "0.1"`, and `subject` is an object with `id`, `title`, `intent`, `mode`?
+- `"version": "0.2"`, and `subject` is an object with `id`, `title`, `intent`, `mode`?
 - `nodes` and `wires` are arrays? Blocks are in `nodes`, never nested in a group.
 - Ids have no `.`, no `/` and no spaces, and no two things share an id?
 - No `TODO` text left anywhere?

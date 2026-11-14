@@ -1,0 +1,68 @@
+{
+  "version": "0.2",
+  "subject": {
+    "id": "newsletter-signup",
+    "title": "Newsletter sign-up: what happens when a visitor subscribes",
+    "intent": "See the path from the sign-up form to a confirmed subscription",
+    "mode": "understand",
+    "detail": "story"
+  },
+  "nodes": [
+    {
+      "id": "submit",
+      "kind": "trigger",
+      "label": "Visitor submits the form",
+      "desc": "A visitor types an email address on the landing page and presses Subscribe.",
+      "source": "user",
+      "context": { "from": "Landing page › footer" }
+    },
+    {
+      "id": "check-email",
+      "kind": "function",
+      "label": "Check the email",
+      "desc": "Trims the address and checks it looks like an email before anything is sent.",
+      "code": { "file": "src/newsletter/SignupForm.tsx", "symbol": "checkEmail" }
+    },
+    {
+      "id": "is-valid",
+      "kind": "decision",
+      "label": "Looks valid?",
+      "desc": "Sends a well-formed address on; anything else goes back to the visitor.",
+      "outputs": { "yes": "any", "no": "any" }
+    },
+    {
+      "id": "subscribe",
+      "kind": "function",
+      "label": "Subscribe",
+      "desc": "Posts the address to the server, which adds it to the list and asks for confirmation.",
+      "code": { "file": "src/newsletter/subscribe.ts", "symbol": "subscribe" }
+    },
+    {
+      "id": "mail-service",
+      "kind": "external",
+      "label": "Mailing service",
+      "desc": "The third-party service that stores the list and sends the confirmation email.",
+      "ref": "Mailing service API"
+    },
+    {
+      "id": "thanks",
+      "kind": "result",
+      "label": "Thank-you message",
+      "desc": "The form is replaced by a note asking the visitor to check their inbox."
+    },
+    {
+      "id": "error",
+      "kind": "result",
+      "label": "Error under the field",
+      "desc": "The form stays open and says what is wrong with the address."
+    }
+  ],
+  "wires": [
+    { "id": "w1", "from": "submit", "to": "check-email" },
+    { "id": "w2", "from": "check-email", "to": "is-valid" },
+    { "id": "w3", "from": "is-valid.yes", "to": "subscribe" },
+    { "id": "w4", "from": "is-valid.no", "to": "error" },
+    { "id": "w5", "from": "subscribe", "to": "mail-service" },
+    { "id": "w6", "from": "subscribe", "to": "thanks" }
+  ]
+}

@@ -53,7 +53,8 @@ export function starterDoc(shape: 'understand' | 'overview', id = 'subject', det
           kind: 'function',
           label: `${PLACEHOLDER}: what this step does`,
           desc: `${PLACEHOLDER}: what the step does, in one or two sentences`,
-          logic: [`${PLACEHOLDER}: first thing the step does`, `${PLACEHOLDER}: next thing the step does`],
+          // A story stops at what a block does; how it works starts at flow.
+          ...(level === 'story' ? {} : { logic: [`${PLACEHOLDER}: first thing the step does`, `${PLACEHOLDER}: next thing the step does`] }),
           ...ports(true, true),
           // A story points at the code where flow and full describe ports.
           ...(level === 'story' ? { code: { file: `${PLACEHOLDER}: path of the file this step lives in` } } : {}),

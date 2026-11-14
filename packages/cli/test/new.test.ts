@@ -60,6 +60,7 @@ describe('starterDoc', () => {
     expect(doc.nodes.every((n) => !n.inputs && !n.outputs)).toBe(true);
     expect(doc.wires.map((w) => [w.from, w.to])).toEqual([['start', 'step'], ['step', 'done']]);
     expect(validate(doc).issues.map((i) => i.code)).not.toContain('missing-code');
+    expect(doc.nodes.every((n) => n.logic === undefined)).toBe(true);
   });
 
   it('overview is a story starter: unexplored groups with a ref and no ports', () => {

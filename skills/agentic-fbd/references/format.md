@@ -1,4 +1,4 @@
-# agentic-fbd format reference (v0.1)
+# agentic-fbd format reference (v0.2)
 
 One JSON file per subject. Keys are English; labels and explanations use the user's language.
 `$CLI` is the CLI found in SKILL.md. Check your file with `references/checklist.md`, then
@@ -8,13 +8,14 @@ One JSON file per subject. Keys are English; labels and explanations use the use
 
 ```jsonc
 {
-  "version": "0.1",
+  "version": "0.2",
   "subject": {
     "id": "auth-gate",                 // no "." or "/" in any id
     "title": "Access gate: how a request is authorized",
     "intent": "One line: why this diagram exists",
     "scope": "Access gate service",    // optional
     "mode": "understand",              // or "design"
+    "detail": "full",                  // or "flow"; see Detail levels
     "focus": "some-group"              // optional: group or instance the viewer opens on
   },
   "types": { "Name": "<type>" },       // named types that travel on wires
@@ -25,6 +26,19 @@ One JSON file per subject. Keys are English; labels and explanations use the use
   "risks": [ ]
 }
 ```
+
+## Detail levels
+
+`subject.detail` is `"story"`, `"flow"` or `"full"`. A file without it is `full`. Write the level
+`new --detail` gave you; change it only to raise the file.
+
+- `full`: everything below. Every wire is `node.port` (a state: its bare id) and every port is typed.
+- `flow`: a wire end may be a bare block id (`"from": "check"`), joining the blocks as a whole.
+  A port may be typed `any` (fits every type). Unexplored groups need no ports. `types` are
+  optional; types are checked only where both ends have one other than `any`.
+- `story`: no `logic`, `store`, `types` or ports except a decision's branches. See `story.md`.
+
+At every level, a wire never ends on a group that has children: it ends on the child.
 
 ## Nodes
 
