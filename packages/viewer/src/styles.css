@@ -1329,6 +1329,109 @@ background: var(--ink);
   fill: var(--mod);
 }
 
+/* ---- Map stage: the page zoomed far out (spec §5.4) ------------------------------------------
+   A style change only, no new layout. Blocks are plain shapes in their kind color, wires are thin,
+   change colors and risk dots stay, and frame names keep their size on screen. --lb-zoom is the
+   canvas zoom, written to .lb-canvas by useZoomVariable; dividing by it gives on-screen sizes. */
+
+.lb-map {
+  --map-px: calc(1px / var(--lb-zoom, 1));
+}
+
+/* No text, no ports, no badges. Hidden, not removed: the handles keep their place for the wires. */
+.lb-map .lb-header,
+.lb-map .lb-state-label,
+.lb-map .lb-accent,
+.lb-map .lb-hint,
+.lb-map .lb-port-label,
+.lb-map .lb-handle,
+.lb-map .lb-see,
+.lb-map .lb-note-badge,
+.lb-map .lb-frame-label,
+.lb-map .lb-flag-icon,
+.lb-map .lb-flag-label,
+.lb-map .lb-view-header,
+.lb-map .lb-edge-flag {
+  visibility: hidden;
+}
+
+/* Blocks: a plain shape in the kind color, outlined 1px on screen. */
+.lb-map .lb-node:not(.lb-frame):not(.lb-flag) {
+  background: var(--k-bg);
+  border-color: transparent;
+  box-shadow: none;
+  outline: var(--map-px) solid var(--k);
+}
+
+/* Change colors stay: a ring 2px on screen, and the change color under it. */
+.lb-map .lb-node.lb-mark-new:not(.lb-flag):not(.lb-frame) {
+  background: var(--new-bg);
+  outline: calc(2 * var(--map-px)) solid var(--new);
+}
+.lb-map .lb-node.lb-mark-modified:not(.lb-flag):not(.lb-frame),
+.lb-map .lb-node.lb-mark-affected:not(.lb-flag):not(.lb-frame) {
+  background: var(--mod-bg);
+  outline: calc(2 * var(--map-px)) solid var(--mod);
+}
+.lb-map .lb-frame.lb-mark-new {
+  outline: calc(2 * var(--map-px)) dashed var(--new);
+}
+.lb-map .lb-frame.lb-mark-modified {
+  outline: calc(2 * var(--map-px)) dashed var(--mod);
+}
+
+.lb-map .lb-node.lb-selected:not(.lb-flag) {
+  outline: calc(2 * var(--map-px)) solid var(--sel);
+}
+.lb-map .lb-node.lb-highlighted:not(.lb-flag) {
+  outline: calc(3 * var(--map-px)) solid var(--risk);
+}
+
+/* Risk dots (and the dot for changes inside) sit on the block's corner at a fixed size on screen. */
+.lb-map .lb-dot {
+  top: 0;
+  right: 0;
+  width: calc(8 * var(--map-px));
+  height: calc(8 * var(--map-px));
+  transform: translate(35%, -35%);
+  outline: var(--map-px) solid var(--paper);
+}
+.lb-map .lb-dot-inner {
+  right: calc(10 * var(--map-px));
+}
+
+/* Wires: 1px on screen. */
+.lb-map .react-flow__edge-path.lb-edge {
+  stroke-width: var(--map-px);
+}
+.lb-map .react-flow__edge-path.lb-edge-error,
+.lb-map .react-flow__edge-path.lb-edge-highlight {
+  stroke-width: calc(2 * var(--map-px));
+}
+.lb-map .react-flow__edge-path.lb-edge-warning,
+.lb-map .react-flow__edge-path.lb-edge-ghost,
+.lb-map .react-flow__edge-path.lb-opens {
+  stroke-width: var(--map-px);
+  stroke-dasharray: calc(4 * var(--map-px)) calc(3 * var(--map-px));
+}
+
+/* Frames of views: an outline 1px on screen; the name at a fixed size on screen, kept to the
+   width of its frame and the gap after it so the names of neighbours do not run into each other. */
+.lb-map .lb-view {
+  border-color: transparent;
+  outline: var(--map-px) solid var(--stone);
+}
+.lb-map .lb-view-current {
+  outline-color: var(--ink-soft);
+}
+.lb-map .lb-view-name {
+  max-width: max(calc((100% + 64px) * var(--lb-zoom, 1)), 48px);
+  transform: scale(calc(1 / var(--lb-zoom, 1)));
+  transform-origin: left bottom;
+  font-size: 14px;
+  padding-bottom: 4px;
+}
+
 @media (max-width: 720px) {
   .lb-panel-open,
   .lb-panel-inner {

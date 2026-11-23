@@ -1057,3 +1057,54 @@ test('live reload keeps the camera where it was', async ({ page }) => {
     opened.child.kill();
   }
 });
+
+// ---- Two zoom stages (design spec §5.4) ------------------------------------------------------
+
+test('zoomed far out the page is a map with readable frame names', async ({ page }) => {
+  const opened = await open(join(root, 'logic/landing-page.logic.json'));
+  const errors = trackErrors(page);
+  const canvas = page.locator('.lb-canvas');
+  const name = page.locator('.react-flow__node-view .lb-view-name').first();
+  const zoomOut = page.locator('.react-flow__controls-zoomout');
+  const nameHeight = async () => (await name.boundingBox())!.height;
+  try {
+    await page.goto(`${opened.url}#/?detail=story`);
+    await expect(page.locator('.react-flow__node-view')).not.toHaveCount(0);
+    await settle(page);
+    await page.keyboard.press('Shift+Digit1');
+    await settle(page);
+    // Fitting this page may still be readable on a large screen: zoom out until it is a map.
+    for (let i = 0; i < 10 && (await scale(page)) >= 0.35; i++) {
+      await zoomOut.click();
+      await settle(page);
+    }
+    expect(await scale(page)).toBeLessThan(0.35);
+    await expect(canvas).toHaveClass(/\blb-map\b/);
+    await expect(page.locator('.lb-handle').first()).toBeHidden();
+    await expect(page.locator('.lb-port-label').first()).toBeHidden();
+    await expect(page.locator('.react-flow__node-block .lb-label').first()).toBeHidden();
+    await expect(name).toBeVisible();
+
+    // The frame name keeps its size on screen while the map zooms.
+    const first = { zoom: await scale(page), height: await nameHeight() };
+    await zoomOut.click();
+    await settle(page);
+    const second = { zoom: await scale(page), height: await nameHeight() };
+    expect(second.zoom).toBeLessThan(first.zoom);
+    await expect(canvas).toHaveClass(/\blb-map\b/);
+    expect(Math.abs(second.height - first.height)).toBeLessThanOrEqual(1);
+
+    // Zoomed back in, it reads as before.
+    const zoomIn = page.locator('.react-flow__controls-zoomin');
+    for (let i = 0; i < 20 && (await scale(page)) < 0.5; i++) {
+      await zoomIn.click();
+      await settle(page);
+    }
+    expect(await scale(page)).toBeGreaterThanOrEqual(0.5);
+    await expect(canvas).not.toHaveClass(/\blb-map\b/);
+    await expect(page.locator('.react-flow__node-block .lb-label').first()).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});

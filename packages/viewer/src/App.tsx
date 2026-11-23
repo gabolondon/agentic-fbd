@@ -52,6 +52,7 @@ import {
 } from './layout/page.ts';
 import { readHash, writeHash, type Location } from './state/hash.ts';
 import { frameUnder, PAGE_FIT, panToShow, VIEW_FIT } from './state/camera.ts';
+import { useZoomStage, useZoomVariable } from './state/zoomStage.ts';
 import { findNode, riskTarget, type TreeItem } from './state/lookup.ts';
 import { NavPanel } from './components/NavPanel.tsx';
 import { useDocument, type DocHandle } from './state/useDocument.ts';
@@ -121,6 +122,9 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
   const cacheRef = useRef<ViewLayoutCache | null>(null);
   cacheRef.current ??= new ViewLayoutCache();
   const canvasRef = useRef<HTMLDivElement>(null);
+  // Far out the page is a map (spec §5.4); the zoom reaches CSS without re-rendering.
+  const zoomStage = useZoomStage();
+  useZoomVariable(canvasRef);
   /** Type view key → the view the reader double-clicked its instance in (where Esc goes back to). */
   const cameFrom = useRef(new Map<string, string>());
   /** The current view of the last page the camera was set up for: kept across a dial change. */
@@ -875,7 +879,7 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
       )}
 
       <div className="lb-stage">
-        <div className="lb-canvas" ref={canvasRef}>
+        <div className={zoomStage === 'map' ? 'lb-canvas lb-map' : 'lb-canvas'} ref={canvasRef}>
           {doc ? (
             <ReactFlow<PageFlowNode, PageFlowEdge>
               nodes={nodes}
