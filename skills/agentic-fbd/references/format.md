@@ -1,6 +1,7 @@
 # agentic-fbd format reference (v0.2)
 
-One JSON file per subject. Keys are English; labels and explanations use the user's language.
+One JSON file per subject. Keys are English; labels and explanations use the user's language,
+unless the project's instructions (CLAUDE.md, AGENTS.md or similar) set another.
 `$CLI` is the CLI found in SKILL.md. Check your file with `references/checklist.md`, then
 `$CLI validate <file>`. Schema: `logic.schema.json`.
 
@@ -59,7 +60,8 @@ Common fields: `id`, `kind`, `label`, `desc`, `logic`, `parent`, `inputs`, `outp
 
 - `inputs` / `outputs`: `{ "portName": "<type>" }`. Port names have no dots.
 - `code`: `{ "file": "src/x.ts", "symbol": "doThing" }`, the real code the block represents
-  (proposed file and symbol for new blocks). For non-code subjects, use `ref` (free text).
+  (proposed file and symbol for new blocks). `symbol` is optional: omit it when the block is a
+  whole file or no single symbol fits. For non-code subjects, use `ref` (free text).
 - `desc` (**what it does**, 1–2 sentences) on every block except pins.
 - `logic` (**how it works**): a string, or an array of ordered steps. Required on `function`,
   `decision` and blockTypes.

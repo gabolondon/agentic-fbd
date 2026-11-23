@@ -26,7 +26,7 @@ Goal: explain how one existing feature, section, flow, tool or pipeline works. N
 5. **Write the top level only**, as a short story, replacing every `TODO`:
    - `trigger` blocks: `source` and a `context` (where it comes from, which step or mode).
    - one `group` per system or stage, then `external` blocks and the final `result` blocks.
-   - each block that is real code has `code: { "file", "symbol" }`.
+   - each block that is real code has `code` (`file`, and `symbol` when one fits).
    - `state` blocks with their `store`.
    - sub-areas that are not the answer to the user's question: `kind: "group"`,
      `explored: false`, a `desc`; at `full`, also declared `inputs` and `outputs`.
@@ -76,6 +76,7 @@ When the user sends `Raise logic/<id>.logic.json to <level> detail`:
 1. Set `subject.detail` to that level. Change nothing else yet.
 2. `$CLI validate logic/<id>.logic.json`. Do every `fix:` line (to `flow`: `logic` on
    functions and decisions, `store` on states; to `full`: a port on every wire end, a real
-   type on every port, `types` for the names). Validate again until step 6 is done.
+   type on every port, `types` for the names). Add a risk only if the new detail reveals one.
+   Validate again, with `--check-code .` when the file has `code`, until it is clean.
 3. Say in a few lines what was added. The viewer reloads by itself.
    Done when: validate is clean and the user knows what changed.

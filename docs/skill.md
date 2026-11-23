@@ -140,11 +140,11 @@ What each path reads, `SKILL.md` included:
 
 | Path | Bytes |
 |---|---|
-| `story` (Understand) | 10,353 |
-| Overview | 10,739 |
-| `flow` or `full` (Understand, and raising) | 28,465 |
-| Design | 29,381 |
-| Edits | 18,328 |
+| `story` (Understand) | 10,501 |
+| Overview | 10,887 |
+| `flow` or `full` (Understand, and raising) | 28,761 |
+| Design | 29,566 |
+| Edits | 18,513 |
 
 A `story` request stays under 12 KB, so a quick question gets a quick answer. Every other path
 stays under 30 KB.

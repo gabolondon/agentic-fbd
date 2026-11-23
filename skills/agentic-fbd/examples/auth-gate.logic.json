@@ -1,5 +1,5 @@
 {
-  "version": "0.1",
+  "version": "0.2",
   "subject": {
     "id": "auth-gate",
     "title": "Access gate: how a request is authorized",

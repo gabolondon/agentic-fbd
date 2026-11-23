@@ -29,7 +29,7 @@ unexplored groups are fine). A `story` file has its own list in `references/stor
 - Every trigger has `source` and a `context`? Every `state` has `store`?
 - Do `desc` and `logic` describe behavior and decisions for a reader who has not read the code,
   not syntax, and mention the edge cases that matter ("an empty cookie gives an empty token")?
-- A block that is real code has `code: { "file", "symbol" }`? Not-code has `ref`.
+- A block that is real code has `code` (`file`, and `symbol` when one fits)? Not-code has `ref`.
 - An unexplored group has `explored: false`, `desc` and ports? A group never has both children
   and ports?
 

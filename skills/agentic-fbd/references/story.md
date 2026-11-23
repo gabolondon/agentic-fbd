@@ -1,6 +1,8 @@
 # Story files
 
-A `story` diagram says what happens, in order. Labels and `desc` use the user's language.
+A `story` diagram says what happens, in order. Labels and `desc` use the user's language,
+unless the project's instructions (CLAUDE.md, AGENTS.md or similar) set another. Keys stay
+English.
 
 ## Shape
 
@@ -29,8 +31,8 @@ Every block has `id`, `kind`, `label` and `desc` (1-2 sentences on what it does)
 | `result` | what the user sees or what is saved |
 | `group` | an area; `explored: false` until the user asks to open it |
 
-- A `function`, `group` or `external` has `code` (`{ "file", "symbol" }`) or `ref` (a folder or
-  free text).
+- A `function`, `group` or `external` has `code` (`{ "file", "symbol" }`; `symbol` is
+  optional, omit it for a whole file) or `ref` (a folder or free text).
 - No ports, except a decision's branches, typed `any`: `"outputs": { "yes": "any", "no": "any" }`.
 - An unexplored group has no ports. A group with children gets `parent: "<group>"` on each child.
 
