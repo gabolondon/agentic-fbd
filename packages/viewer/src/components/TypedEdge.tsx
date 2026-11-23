@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { BaseEdge, getSmoothStepPath, type Edge, type EdgeProps } from '@xyflow/react';
 import type { ViewEdge } from '@agentic-fbd/core';
 import type { Point } from '../layout/elk.ts';
+import { OpensEdge } from './ViewFrame.tsx';
 
 export interface EdgeData extends Record<string, unknown> {
   view: ViewEdge;
@@ -10,6 +11,8 @@ export interface EdgeData extends Record<string, unknown> {
   highlighted: boolean;
   hovered: boolean;
   showChanges: boolean;
+  /** The view of the page this wire is drawn in. */
+  viewKey?: string;
 }
 
 export type LogicFlowEdge = Edge<EdgeData>;
@@ -125,4 +128,4 @@ export const TypedEdge = memo(function TypedEdge(props: EdgeProps<LogicFlowEdge>
   );
 });
 
-export const edgeTypes = { typed: TypedEdge };
+export const edgeTypes = { typed: TypedEdge, opens: OpensEdge };

@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import type { NodeKind, PageView, ViewNode, ViewPort } from '@agentic-fbd/core';
 import { portY } from '../layout/sizes.ts';
+import { ViewFrameNode } from './ViewFrame.tsx';
 
 export interface NodeData extends Record<string, unknown> {
   view: ViewNode;
@@ -9,8 +10,8 @@ export interface NodeData extends Record<string, unknown> {
   highlighted: boolean;
   /** Change colors are shown only in the After view of a design. */
   showChanges: boolean;
-  /** The view of the page this node belongs to (set on the page canvas). */
-  viewKey?: string;
+  /** The view of the page this node belongs to. */
+  viewKey: string;
 }
 
 export type LogicFlowNode = Node<NodeData>;
@@ -150,6 +151,8 @@ export const BoxNode = memo(function BoxNode({ data }: NodeProps<LogicFlowNode>)
       <Ports view={v} side="in" />
       <Ports view={v} side="out" />
       <span className="lb-hint">{v.unexplored ? 'unexplored' : 'double-click ⤢'}</span>
+      {/* Where the line to the frame of the view this box opens starts. */}
+      <Handle type="source" id="opens" position={Position.Bottom} className="lb-handle-opens" isConnectable={false} />
     </div>
   );
 });
@@ -208,9 +211,10 @@ export const nodeTypes = {
   frame: FrameNode,
   pin: PinNode,
   connector: ConnectorNode,
+  view: ViewFrameNode,
 };
 
-export function flowType(v: ViewNode): keyof typeof nodeTypes {
+export function flowType(v: ViewNode): Exclude<keyof typeof nodeTypes, 'view'> {
   if (v.type === 'block' && v.kind === 'state') return 'state';
   return v.type;
 }

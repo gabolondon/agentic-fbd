@@ -62,10 +62,58 @@ test('renders the design example with no console errors', async ({ page }) => {
   try {
     await page.goto(opened.url);
     await expect(rendered(page).filter({ hasText: 'Other: add vaccine' })).toBeVisible();
-    // The subject's focus opens the vaccinations step first.
-    await expect(page).toHaveURL(/#\/vaccines$/);
+    // The subject's focus fits the vaccinations step, drawn inline in the top-level view at Full.
+    await expect(page).toHaveURL(/#\/\.$/);
     await page.getByRole('button', { name: 'Before' }).click();
     await expect(rendered(page).filter({ hasText: "Type in 'Other'" })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test('opening a diagram shows every view as a frame', async ({ page }) => {
+  const opened = await open(join(examples, 'other-free-text.logic.json'));
+  const errors = trackErrors(page);
+  const frames = page.locator('.react-flow__node-view');
+  try {
+    await page.goto(opened.url);
+    await expect(frames).toHaveCount(2);
+    await expect(frames.locator('.lb-view-label')).toHaveText(["'Other' option with free text", 'Other option']);
+    await expect(page.locator('.lb-view-top .lb-view-intent')).toHaveText('Accept answers outside the list on selection questions');
+    await expect(page.locator('.lb-view-top .lb-view-scope')).toHaveText('Scope · Intake questionnaire (wizard)');
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test('a frame dropped on another moves clear of it', async ({ page }) => {
+  const opened = await open(join(root, 'logic/phase-2d-2e.logic.json'));
+  const layoutFile = opened.file.replace(/\.logic\.json$/, '.layout.json');
+  copyFileSync(join(root, 'logic/phase-2d-2e.layout.json'), layoutFile);
+  const errors = trackErrors(page);
+  const top = page.locator('.react-flow__node[data-id="/"]');
+  const server = page.locator('.react-flow__node[data-id="/g-server"]');
+  try {
+    await page.goto(`${opened.url}#/`);
+    await expect(server).toBeVisible();
+    await settle(page);
+    const name = (await server.locator('.lb-view-name').boundingBox())!;
+    const target = (await top.boundingBox())!;
+    await page.mouse.move(name.x + 10, name.y + name.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 3, { steps: 10 });
+    await page.mouse.up();
+
+    await expect.poll(() => readFileSync(layoutFile, 'utf8')).toContain('"g-server": {');
+    const saved = JSON.parse(readFileSync(layoutFile, 'utf8'));
+    expect(Object.keys(saved.frames)).toContain('g-server');
+    // The hand arrangement inside g-edit is still there.
+    expect(Object.keys(saved.levels['g-edit']).length).toBe(19);
+    const [a, b] = [(await top.boundingBox())!, (await server.boundingBox())!];
+    const overlap = a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+    expect(overlap).toBe(false);
     expect(errors).toEqual([]);
   } finally {
     opened.child.kill();

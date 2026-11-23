@@ -11,28 +11,49 @@ import {
   type NodeMouseHandler,
 } from '@xyflow/react';
 import {
+  buildPage,
   buildView,
   clampDetail,
   detailOf,
+  findOnPage,
   initialPath,
   LAYOUT_VERSION,
-  levelKey,
   layoutFileName,
+  normalizeLayout,
+  viewForPath,
   type Detail,
   type Edit,
+  type LayoutFile,
+  type LogicDoc,
+  type Page,
   type Risk,
+  type SavedPosition,
   type ViewModel,
-  type ViewNode,
   type ViewPath,
 } from '@agentic-fbd/core';
-import { layoutReadable, type Box, type Layout } from './layout/elk.ts';
-import { applySaved, fitFrames, snapToWires, snapshot } from './layout/arrange.ts';
-import { nodeSize } from './layout/sizes.ts';
+import type { Box, Point } from './layout/elk.ts';
+import { fitFrames, snapToWires, snapshot } from './layout/arrange.ts';
+import {
+  canvasId,
+  frameId,
+  layoutPage,
+  PLACE_STEP,
+  placeFrames,
+  TOP_HEADER_HEIGHT,
+  toPageFlow,
+  VIEW_PADDING,
+  ViewLayoutCache,
+  type LaidView,
+  type PageFlow,
+  type PageFlowEdge,
+  type PageFlowNode,
+} from './layout/page.ts';
 import { readHash, writeHash, type Location } from './state/hash.ts';
-import { findNode, locateNode, locateRef, riskTarget, type TreeItem } from './state/lookup.ts';
+import { frameUnder, PAGE_FIT, VIEW_FIT } from './state/camera.ts';
+import { findNode, riskTarget, type TreeItem } from './state/lookup.ts';
 import { NavPanel } from './components/NavPanel.tsx';
 import { useDocument, type DocHandle } from './state/useDocument.ts';
-import { flowType, nodeTypes, type LogicFlowNode } from './components/nodes.tsx';
+import { nodeTypes, type LogicFlowNode, type ViewFlowNode } from './components/nodes.tsx';
 import { edgeTypes, type LogicFlowEdge } from './components/TypedEdge.tsx';
 import { SidePanel, type Panel } from './components/SidePanel.tsx';
 import { EdgeTooltip, type TooltipState } from './components/Tooltip.tsx';
@@ -49,18 +70,21 @@ export function App() {
   );
 }
 
-interface Flow {
-  key: string;
-  /** The level's key in the layout file. */
-  level: string;
-  view: ViewModel | null;
-  /** Changes on every new layout, not while blocks are dragged. */
-  stamp: number;
-  nodes: LogicFlowNode[];
-  edges: LogicFlowEdge[];
-}
+/** What the camera last fitted: the whole page, one view, or nothing since the reader moved it. */
+type CameraTarget = { type: 'page' } | { type: 'view'; key: string } | null;
 
-const EMPTY_FLOW: Flow = { key: '', level: '', view: null, stamp: 0, nodes: [], edges: [] };
+/** Where to put the camera once a diagram is opened. */
+type OpenRequest = { type: 'page' } | { type: 'path'; path: ViewPath } | { type: 'default' } | { type: 'node'; id: string };
+
+/** The page on the canvas, with what dragging needs. */
+interface CanvasFlow extends PageFlow {
+  /** Each view as laid out (with its connector flags), keyed by view key. */
+  views: Map<string, ViewModel>;
+  /** How far each view's content has moved on the page since it was laid out: its routes follow. */
+  offsets: Map<string, Point>;
+  /** Frames placed by hand: from the layout file at the file's level, plus those dropped since. */
+  hand: Record<string, SavedPosition>;
+}
 
 interface ViewerProps {
   state: DocHandle;
@@ -71,71 +95,64 @@ interface ViewerProps {
 function Viewer({ state, loc, setLoc }: ViewerProps) {
   const { doc } = state;
   const [panel, setPanel] = useState<Panel>(null);
+  /** Canvas id of the block whose panel is open. */
+  const [panelId, setPanelId] = useState<string | null>(null);
   const [highlight, setHighlight] = useState<Set<string>>(new Set());
   const [activeRisk, setActiveRisk] = useState<string | null>(null);
   const [tip, setTip] = useState<TooltipState | null>(null);
-  const [flow, setFlow] = useState<Flow>(EMPTY_FLOW);
-  // Tree clicks and links: open a level, then select a node once that level is laid out.
-  const [pendingSelect, setPendingSelect] = useState<{ scope: string; id: string } | null>(null);
+  const [flow, setFlow] = useState<CanvasFlow | null>(null);
+  const [target, setTargetState] = useState<CameraTarget>(null);
+  /** The center of the screen in flow coordinates, after the last camera move. */
+  const [center, setCenter] = useState<Point | null>(null);
   /** The diagram the view was set up for; null until the first one loads. */
   const startedFor = useRef<string | null>(null);
   /** Block to show once a linked diagram has loaded. */
   const pendingLink = useRef<string | null>(null);
+  const openRequest = useRef<OpenRequest | null>(null);
+  /** The PageFlow key the camera was last fitted for. */
   const lastFit = useRef<string | null>(null);
-  // Read by the layout effect, which reruns on a new view or a reset, not on every save.
-  const layoutRef = useRef(state.layout);
-  layoutRef.current = state.layout;
   const flowRef = useRef(flow);
   flowRef.current = flow;
+  const targetRef = useRef(target);
+  targetRef.current = target;
   const stamp = useRef(0);
+  const cacheRef = useRef<ViewLayoutCache | null>(null);
+  cacheRef.current ??= new ViewLayoutCache();
+  const canvasRef = useRef<HTMLDivElement>(null);
   const [arranged, setArranged] = useState(0);
   // Edits: the request for the agent after a save, shown for a while in the edit bar.
   const [saved, setSaved] = useState<Saved | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const { fitView } = useReactFlow();
+  const { fitView, getViewport } = useReactFlow<PageFlowNode, PageFlowEdge>();
   const updateNodeInternals = useUpdateNodeInternals();
 
-  // When a diagram loads: go to a linked block, or open on subject.focus unless the URL (on the
-  // very first load) already says where to go.
+  const setTarget = useCallback((t: CameraTarget) => {
+    targetRef.current = t;
+    setTargetState(t);
+  }, []);
+
+  // When a diagram loads: go to a linked block, or decide where the camera starts once the page is
+  // laid out (the address on the very first load, else subject.focus or the whole page).
   useEffect(() => {
     if (!doc || startedFor.current === state.file) return;
     const first = startedFor.current === null;
     startedFor.current = state.file;
-    const target = pendingLink.current;
+    const link = pendingLink.current;
     pendingLink.current = null;
-    const item = target ? locateNode(doc, target) : undefined;
     // Another diagram starts at its own level: the dial choice is cleared.
-    if (item) {
-      setPendingSelect(item.select ?? null);
-      setLoc((l) => ({ ...l, path: item.path, detail: undefined, explicit: true }));
-    } else if (!first || !loc.explicit) {
-      setLoc((l) => ({ ...l, path: initialPath(doc), mode: 'after', detail: first ? l.detail : undefined, explicit: true }));
+    if (link) {
+      openRequest.current = { type: 'node', id: link };
+      setLoc((l) => ({ ...l, path: null, detail: undefined, explicit: true }));
+    } else if (first && loc.explicit) {
+      openRequest.current = loc.path === null ? { type: 'page' } : { type: 'path', path: loc.path };
+    } else {
+      openRequest.current = { type: 'default' };
+      setLoc((l) => ({ ...l, path: null, mode: 'after', detail: first ? l.detail : undefined, explicit: true }));
     }
-  }, [doc, state.file, loc.explicit, setLoc]);
+  }, [doc, state.file, loc.explicit, loc.path, setLoc]);
 
   const openedFile = state.files.find((f) => f.opened)?.file;
-  /** Follows a `see` link: "file.logic.json" or "file.logic.json#node". */
-  const openLink = useCallback(
-    (see: string) => {
-      const [name = '', node] = see.split('#');
-      setPanel(null);
-      setHighlight(new Set());
-      setActiveRisk(null);
-      setTip(null);
-      if (name === state.file) {
-        const item = node && doc ? locateNode(doc, node) : undefined;
-        if (item) {
-          setPendingSelect(item.select ?? null);
-          setLoc((l) => ({ ...l, path: item.path, explicit: true }));
-        }
-        return;
-      }
-      pendingLink.current = node ?? null;
-      setLoc({ path: [], mode: 'after', file: name === openedFile ? undefined : name, explicit: true });
-    },
-    [state.file, doc, openedFile, setLoc],
-  );
 
   const design = doc?.subject.mode === 'design';
   const mode = design ? loc.mode : 'after';
@@ -146,98 +163,205 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
   const detail = clampDetail(loc.detail, fileDetail);
   /** Hand arrangement is applied and saved only on the file's own level. */
   const atFileLevel = detail === fileDetail;
+  const flowKey = `${state.file}|${mode}|${detail}`;
 
-  const view = useMemo<ViewModel | null>(
-    () => (doc ? buildView(doc, loc.path, mode, { detail }) : null),
-    [doc, loc.path, mode, detail],
-  );
-
-  // After a reload the level may be gone: follow the trimmed path.
-  useEffect(() => {
-    if (view && view.path.join('/') !== loc.path.join('/')) setLoc((l) => ({ ...l, path: view.path }));
-  }, [view, loc.path, setLoc]);
+  const page = useMemo<Page | null>(() => (doc ? buildPage(doc, mode, { detail }) : null), [doc, mode, detail]);
+  /** The layout file with its keys made view keys of this diagram (correct at the file's level). */
+  const normalized = useMemo<LayoutFile | null>(() => (doc && state.layout ? normalizeLayout(state.layout, doc) : null), [doc, state.layout]);
+  // Read by the layout effect, which reruns on a new page or a reset, not on every save.
+  const normalizedRef = useRef(normalized);
+  normalizedRef.current = normalized;
 
   useEffect(() => {
-    if (startedFor.current !== null) writeHash(loc.path, loc.mode, loc.file, loc.detail);
-  }, [loc]);
-
-  useEffect(() => {
-    if (!view || !doc) return;
+    if (!page || !doc) return;
     let cancelled = false;
     const file = state.file;
-    void layoutReadable(view, (labelEdges) => buildView(doc, view.path, view.mode, { labelEdges, detail: view.detail })).then((laid) => {
+    const saved = page.detail === detailOf(doc) ? normalizedRef.current : null;
+    const hand = { ...(saved?.frames ?? {}) };
+    const rebuild = (v: { path: ViewPath }, labelEdges: ReadonlySet<string>) => buildView(doc, v.path, page.mode, { labelEdges, detail: page.detail });
+    void layoutPage(page, rebuild, saved, cacheRef.current!).then((laid) => {
       if (cancelled) return;
-      const saved = laid.view.detail === detailOf(doc) ? layoutRef.current?.levels[levelKey(laid.view.path)] : undefined;
-      setFlow(toFlow(laid.view, applySaved(laid.view, laid.layout, saved), file, ++stamp.current));
+      const positions = placeFrames(frameBoxes(page, laid), hand);
+      setFlow(toCanvasFlow(toPageFlow(page, laid, positions, file, ++stamp.current), laid, doc, hand));
     });
     return () => {
       cancelled = true;
     };
-  }, [view, arranged]);
+  }, [page, arranged]);
 
-  // Re-measure handles after every layout; fit only when the level changes.
+  /** The center of the canvas on screen, in flow coordinates. */
+  const readCenter = useCallback((): Point | null => {
+    const el = canvasRef.current;
+    if (!el) return null;
+    const vp = getViewport();
+    return { x: (el.clientWidth / 2 - vp.x) / vp.zoom, y: (el.clientHeight / 2 - vp.y) / vp.zoom };
+  }, [getViewport]);
+
+  const fitViewKey = useCallback(
+    (key: string, inline?: string) => {
+      setTarget({ type: 'view', key });
+      void fitView({ nodes: [{ id: inline ? canvasId(key, inline) : frameId(key) }], ...VIEW_FIT });
+    },
+    [fitView, setTarget],
+  );
+  const fitPage = useCallback(() => {
+    setTarget({ type: 'page' });
+    void fitView(PAGE_FIT);
+  }, [fitView, setTarget]);
+  const fitAt = useCallback((at: { view: string; inline?: string }) => fitViewKey(at.view, at.inline), [fitViewKey]);
+
+  const frames = flow?.frames;
+  const currentView = useMemo<string | null>(() => {
+    if (!frames) return null;
+    if (target?.type === 'view' && frames.has(target.key)) return target.key;
+    return center ? frameUnder(frames, center) : null;
+  }, [frames, target, center]);
+  const currentRef = useRef(currentView);
+  currentRef.current = currentView;
+  const currentPv = page?.views.find((v) => v.key === currentView);
+
+  const openNodePanel = useCallback((n: LogicFlowNode) => {
+    const v = n.data.view;
+    setPanelId(n.id);
+    setPanel(v.unexplored ? { type: 'unexplored', node: v } : { type: 'node', node: v });
+  }, []);
+
+  /** Opens the panel of node `id` of `scope` where the page shows it, and fits its view. */
+  const showRef = useCallback(
+    (scope: string, id: string, f: CanvasFlow | null = flowRef.current) => {
+      if (!doc || !f) return false;
+      const found = findOnPage(f.page, doc, scope, id);
+      if (!found) return false;
+      fitViewKey(found.view);
+      const node = f.nodes.find((n) => n.id === canvasId(found.view, found.node));
+      if (node && !isViewNode(node) && node.data.view.ref?.id === id) openNodePanel(node);
+      return true;
+    },
+    [doc, fitViewKey, openNodePanel],
+  );
+
+  // Re-measure handles after every layout. The camera is fitted only when a diagram opens, the
+  // dial or Before/After changes, or on an explicit action; a reload or a drag never moves it.
   useEffect(() => {
     const f = flowRef.current;
-    if (!f.key) return;
+    if (!f) return;
     for (const n of f.nodes) updateNodeInternals(n.id);
-    if (lastFit.current !== f.key) {
-      lastFit.current = f.key;
-      // Never fit so far out that labels are unreadable; pan to see the rest.
-      requestAnimationFrame(() => void fitView({ padding: 0.12, duration: 180, maxZoom: 1.1, minZoom: 0.55 }));
-    }
-  }, [flow.stamp, fitView, updateNodeInternals]);
+    if (f.key !== flowKey || lastFit.current === f.key || !doc) return;
+    lastFit.current = f.key;
+    const request = openRequest.current;
+    openRequest.current = null;
+    const previous = targetRef.current;
+    const kept = currentRef.current;
+    requestAnimationFrame(() => {
+      const fitDefault = (): void => {
+        const focus = initialPath(doc);
+        if (focus.length) fitAt(viewForPath(f.page, doc, focus));
+        else if (f.page.views.length === 1) fitViewKey(f.page.views[0]!.key);
+        else fitPage();
+      };
+      if (!request) {
+        // The dial or Before/After changed: the same view when it still exists, else the page.
+        if (previous?.type !== 'page' && kept !== null && f.frames.has(kept)) fitViewKey(kept);
+        else fitPage();
+      } else if (request.type === 'page') fitPage();
+      else if (request.type === 'path') fitAt(viewForPath(f.page, doc, request.path));
+      else if (request.type === 'node') {
+        if (!showRef('', request.id, f)) fitDefault();
+      } else fitDefault();
+    });
+  }, [flow?.stamp, flowKey, doc, fitAt, fitViewKey, fitPage, showRef, updateNodeInternals]);
+
+  // The address names the current view, or nothing while the whole page is fitted.
+  useEffect(() => {
+    if (startedFor.current === null || !flow || flow.key !== flowKey || lastFit.current !== flow.key) return;
+    if (target?.type === 'page') writeHash(null, loc.mode, loc.file, loc.detail);
+    else if (currentPv) writeHash(currentPv.path, loc.mode, loc.file, loc.detail);
+  }, [flow, flowKey, target, currentPv, loc.mode, loc.file, loc.detail]);
+
+  /** Follows a `see` link: "file.logic.json" or "file.logic.json#node". */
+  const openLink = useCallback(
+    (see: string) => {
+      const [name = '', node] = see.split('#');
+      setPanel(null);
+      setHighlight(new Set());
+      setActiveRisk(null);
+      setTip(null);
+      if (name === state.file) {
+        if (node) showRef('', node);
+        return;
+      }
+      pendingLink.current = node ?? null;
+      setLoc({ path: null, mode: 'after', file: name === openedFile ? undefined : name, explicit: true });
+    },
+    [state.file, openedFile, setLoc, showRef],
+  );
 
   // Dragging: blocks snap level with a wire's other end, and frames grow to keep their children.
-  // Selecting: click, Shift/Cmd-click to add, Shift-drag a box, Cmd/Ctrl+A for the whole level.
-  const onNodesChange = useCallback((changes: NodeChange<LogicFlowNode>[]) => {
+  // A view frame is dragged by its name and carries its contents.
+  // Selecting: click, Shift/Cmd-click to add, Shift-drag a box, Cmd/Ctrl+A for the current view.
+  const onNodesChange = useCallback((changes: NodeChange<PageFlowNode>[]) => {
     const moves = changes.flatMap((c) => (c.type === 'position' && c.position ? [{ id: c.id, ...c.position }] : []));
     const picks = new Map(changes.flatMap((c) => (c.type === 'select' ? [[c.id, c.selected] as const] : [])));
     if (!moves.length && !picks.size) return;
     setFlow((f) => {
-      if (!f.view) return f;
-      let nodes = picks.size ? f.nodes.map((n) => (picks.has(n.id) && picks.get(n.id) !== !!n.selected ? { ...n, selected: picks.get(n.id) } : n)) : f.nodes;
-      if (moves.length) {
-        const viewNodes = new Map(f.view.nodes.map((n) => [n.id, n]));
-        const boxes = boxesOf(nodes);
-        for (const m of moves) {
-          const box = boxes.get(m.id);
-          if (!box) continue;
-          // Whole pixels, as they are saved. Only a block dragged alone snaps to its wires.
-          box.x = Math.round(m.x);
-          box.y = Math.round(moves.length === 1 ? snapToWires(viewNodes, boxes, f.view.edges, m.id, m.y) : m.y);
-        }
-        nodes = withBoxes(nodes, fitFrames(f.view.nodes, boxes, false));
-      }
-      return { ...f, nodes };
+      if (!f) return f;
+      const nodes = picks.size ? f.nodes.map((n) => (picks.has(n.id) && picks.get(n.id) !== !!n.selected ? { ...n, selected: picks.get(n.id) } : n)) : f.nodes;
+      return moves.length ? moveNodes({ ...f, nodes }, moves) : { ...f, nodes };
     });
   }, []);
 
   const selectAll = useCallback((selected: boolean) => {
-    setFlow((f) => ({ ...f, nodes: f.nodes.map((n) => (!!n.selected === selected ? n : { ...n, selected })) }));
+    const key = currentRef.current;
+    const inView = (n: PageFlowNode): boolean =>
+      !selected || key === null || (isViewNode(n) ? n.data.pageView.key === key : n.data.viewKey === key);
+    setFlow((f) => f && { ...f, nodes: f.nodes.map((n) => (!!n.selected === (selected && inView(n)) ? n : { ...n, selected: selected && inView(n) })) });
   }, []);
 
-  // Dropping: frames hug their children again, and the level's positions are saved.
   const { saveLayout } = state;
-  const onNodeDragStop = useCallback(() => {
-    const f = flowRef.current;
-    if (!f.view) return;
-    const boxes = fitFrames(f.view.nodes, boxesOf(f.nodes), true);
-    setFlow({ ...f, nodes: withBoxes(f.nodes, boxes) });
-    // Below the file's level the blocks differ: the arrangement lasts until a reload.
-    if (!atFileLevel) return;
-    const levels = { ...(layoutRef.current?.levels ?? {}) };
-    levels[f.level] = { ...levels[f.level], ...snapshot(boxes, f.nodes.map((n) => n.id)) };
-    saveLayout({ version: LAYOUT_VERSION, levels, frames: layoutRef.current?.frames ?? {} });
-  }, [saveLayout, atFileLevel]);
+  /** Saves part of the layout file, keeping everything else in it. */
+  const saveParts = useCallback(
+    (levels: LayoutFile['levels'], frames: LayoutFile['frames']) => {
+      const base = normalizedRef.current;
+      saveLayout({ version: LAYOUT_VERSION, levels: { ...(base?.levels ?? {}), ...levels }, frames: { ...(base?.frames ?? {}), ...frames } });
+    },
+    [saveLayout],
+  );
 
-  const level = view ? levelKey(view.path) : '';
-  const arrangedByHand = !!state.layout?.levels[level];
+  // Dropping blocks: frames hug their children again and the view's positions are saved.
+  // Dropping a frame: it moves clear of the others and its place is saved.
+  const onDrop = useCallback(
+    (dragged: PageFlowNode[]) => {
+      const f = flowRef.current;
+      if (!f || !dragged.length) return;
+      const framesDropped = dragged.filter(isViewNode).map((n) => n.data.pageView.key);
+      const viewsDropped = [...new Set(dragged.filter((n) => !isViewNode(n)).map((n) => (n as LogicFlowNode).data.viewKey))];
+      const result = framesDropped.length ? dropFrames(f, framesDropped) : dropBlocks(f, viewsDropped);
+      setFlow(result.flow);
+      // Below the file's level the blocks differ: the arrangement lasts until a reload.
+      if (atFileLevel && (Object.keys(result.levels).length || Object.keys(result.frames).length)) saveParts(result.levels, result.frames);
+    },
+    [atFileLevel, saveParts],
+  );
+  const onNodeDragStop = useCallback((_e: unknown, _n: PageFlowNode, dragged: PageFlowNode[]) => onDrop(dragged), [onDrop]);
+  const onSelectionDragStop = useCallback((_e: unknown, dragged: PageFlowNode[]) => onDrop(dragged), [onDrop]);
+
+  // Auto layout (spec §5.8): with the page fitted it resets the frames, else the current view.
+  const autoLayout: 'frames' | 'view' | null =
+    !doc || !atFileLevel || !normalized
+      ? null
+      : target?.type === 'page' && Object.keys(normalized.frames).length
+        ? 'frames'
+        : currentView !== null && normalized.levels[currentView]
+          ? 'view'
+          : null;
   const resetLayout = useCallback(() => {
-    const levels = { ...(layoutRef.current?.levels ?? {}) };
-    delete levels[level];
-    saveLayout({ version: LAYOUT_VERSION, levels, frames: layoutRef.current?.frames ?? {} });
+    const base = normalizedRef.current;
+    if (!base || !autoLayout) return;
+    const levels = { ...base.levels };
+    if (autoLayout === 'view' && currentView !== null) delete levels[currentView];
+    saveLayout({ version: LAYOUT_VERSION, levels, frames: autoLayout === 'frames' ? {} : base.frames });
     setArranged((n) => n + 1);
-  }, [level, saveLayout]);
+  }, [autoLayout, currentView, saveLayout]);
 
   /** A level at or below the file's: show it, and start clean (no panel, selection or highlight). */
   const changeDetail = useCallback(
@@ -252,15 +376,23 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
     [selectAll, setLoc],
   );
 
-  const navigate = useCallback((path: ViewPath) => {
-    setTip(null);
-    setLoc((l) => ({ ...l, path, explicit: true }));
-  }, []);
+  /** Shows the view that holds `path` (its own view, or the inline frame drawing it). */
+  const navigate = useCallback(
+    (path: ViewPath) => {
+      setTip(null);
+      if (page && doc) fitAt(viewForPath(page, doc, path));
+    },
+    [page, doc, fitAt],
+  );
 
-  const goUp = useCallback(() => {
-    if (!view || view.breadcrumb.length < 2) return;
-    navigate(view.breadcrumb[view.breadcrumb.length - 2]!.path);
-  }, [view, navigate]);
+  // Interim (until the camera actions of the next step): the back view, then the whole page.
+  const backPv = target?.type === 'page' || !currentPv || currentPv.back === null ? undefined : page?.views.find((v) => v.key === currentPv.back);
+  const goBack = useCallback(() => {
+    if (targetRef.current?.type === 'page') return;
+    const back = page?.views.find((v) => v.key === currentRef.current)?.back ?? null;
+    if (back !== null && flowRef.current?.frames.has(back)) fitViewKey(back);
+    else fitPage();
+  }, [page, fitViewKey, fitPage]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -272,77 +404,86 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
         return;
       }
       if (e.key !== 'Escape') return;
-      // Esc steps back one thing at a time: the selection, the panel, then the level.
-      if (flowRef.current.nodes.some((n) => n.selected)) selectAll(false);
+      // Esc steps back one thing at a time: the selection, the panel, the back view, the page.
+      if (flowRef.current?.nodes.some((n) => n.selected)) selectAll(false);
       else if (panel && panel.type !== 'risks') setPanel(null);
-      else goUp();
+      else goBack();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [panel, goUp, selectAll]);
+  }, [panel, goBack, selectAll]);
 
+  /** Double-click: a closed box or reusable block fits its view, an inline group its frame. */
   const enter = useCallback(
-    (node: ViewNode) => {
-      if (!view) return;
-      if (node.unexplored) {
-        setPanel({ type: 'unexplored', node });
+    (n: LogicFlowNode) => {
+      const v = n.data.view;
+      if (!page || !doc) return;
+      if (v.unexplored) {
+        openNodePanel(n);
         return;
       }
-      if (!node.enterable && node.see) {
-        openLink(node.see);
+      if (!v.enterable && v.see) {
+        openLink(v.see);
         return;
       }
-      if (!node.enterable || !node.ref) return;
+      const pv = page.views.find((p) => p.key === n.data.viewKey);
+      if (!v.enterable || !v.ref || !pv) return;
       // The last path element is a group root (same scope) or an instance (whose body we are in).
-      const base = view.rootGroup !== undefined ? view.path.slice(0, -1) : view.path;
+      const base = pv.view.rootGroup !== undefined ? pv.view.path.slice(0, -1) : pv.view.path;
       setPanel(null);
       setHighlight(new Set());
-      navigate([...base, node.ref.id]);
+      navigate([...base, v.ref.id]);
     },
-    [view, navigate, openLink],
+    [page, doc, navigate, openLink, openNodePanel],
   );
 
-  const onNodeClick: NodeMouseHandler<LogicFlowNode> = useCallback(
+  const onNodeClick: NodeMouseHandler<PageFlowNode> = useCallback(
     (_e, n) => {
+      if (isViewNode(n)) return;
       const v = n.data.view;
       if (v.connector) {
         // A flag points at the other end of its wire: show it.
         setPanel(null);
         setActiveRisk(null);
         setHighlight(new Set(v.connector.peers));
-        void fitView({ nodes: [{ id: v.id }, ...v.connector.peers.map((id) => ({ id }))], padding: 0.3, maxZoom: 1.1, duration: 250 });
+        const ids = [v.id, ...v.connector.peers].map((id) => ({ id: canvasId(n.data.viewKey, id) }));
+        void fitView({ nodes: ids, padding: 0.3, maxZoom: 1.1, duration: 250 });
         return;
       }
-      setPanel(v.unexplored ? { type: 'unexplored', node: v } : { type: 'node', node: v });
+      openNodePanel(n);
     },
-    [fitView],
+    [fitView, openNodePanel],
   );
 
-  const onNodeDoubleClick: NodeMouseHandler<LogicFlowNode> = useCallback((_e, n) => enter(n.data.view), [enter]);
+  const onNodeDoubleClick: NodeMouseHandler<PageFlowNode> = useCallback((_e, n) => {
+    if (!isViewNode(n)) enter(n);
+  }, [enter]);
 
-  const onEdgeEnter: EdgeMouseHandler<LogicFlowEdge> = useCallback((e, edge) => {
-    if (edge.data) setTip({ edge: edge.data.view, x: e.clientX, y: e.clientY });
+  const onEdgeEnter: EdgeMouseHandler<PageFlowEdge> = useCallback((e, edge) => {
+    if (isTyped(edge)) setTip({ edge: edge.data.view, x: e.clientX, y: e.clientY });
   }, []);
   // A click selects the wire and opens its panel; a connector stub stands for its wire.
-  const onEdgeClick: EdgeMouseHandler<LogicFlowEdge> = useCallback(
+  const onEdgeClick: EdgeMouseHandler<PageFlowEdge> = useCallback(
     (_e, edge) => {
       setTip(null);
-      if (edge.data && view) setPanel({ type: 'wire', edge: edge.data.view, scope: view.scope });
+      if (!isTyped(edge)) return;
+      const scope = page?.views.find((v) => v.key === edge.data.viewKey)?.view.scope ?? '';
+      setPanel({ type: 'wire', edge: edge.data.view, scope });
     },
-    [view],
+    [page],
   );
-  const onEdgeMove: EdgeMouseHandler<LogicFlowEdge> = useCallback((e, edge) => {
-    if (edge.data) setTip({ edge: edge.data.view, x: e.clientX, y: e.clientY });
+  const onEdgeMove: EdgeMouseHandler<PageFlowEdge> = useCallback((e, edge) => {
+    if (isTyped(edge)) setTip({ edge: edge.data.view, x: e.clientX, y: e.clientY });
   }, []);
   const onEdgeLeave = useCallback(() => setTip(null), []);
 
   const onRisk = useCallback(
     (risk: Risk) => {
       if (!doc) return;
-      const target = riskTarget(doc, risk);
+      const t = riskTarget(doc, risk);
       setActiveRisk(risk.id);
-      setHighlight(target.highlight);
-      navigate(target.path);
+      setHighlight(t.highlight);
+      navigate(t.path);
     },
     [doc, navigate],
   );
@@ -355,69 +496,72 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
     }
   }, [panel]);
 
+  // The camera: a move the reader makes (with a mouse or touch event) drops the fitted target.
+  const onMoveStart = useCallback((event: MouseEvent | TouchEvent | null) => {
+    if (event) setTarget(null);
+  }, [setTarget]);
+  const onMoveEnd = useCallback(() => setCenter(readCenter()), [readCenter]);
+  useEffect(() => {
+    if (flow) setCenter(readCenter());
+  }, [flow?.stamp, readCenter]);
+
   const [navOpen, setNavOpen] = useState(true);
 
+  // Interim structure tree: a click fits the view of the row and selects its block.
   const onTreeOpen = useCallback(
     (item: TreeItem) => {
       setHighlight(new Set());
       setActiveRisk(null);
       if (item.isLevel) setPanel(null);
-      setPendingSelect(item.select ?? null);
       navigate(item.path);
+      if (item.select && page && doc && flowRef.current) {
+        const found = findOnPage(page, doc, item.select.scope, item.select.id);
+        const node = found && flowRef.current.nodes.find((n) => n.id === canvasId(found.view, found.node));
+        if (node && !isViewNode(node) && node.data.view.ref?.id === item.select.id) openNodePanel(node);
+      }
     },
-    [navigate],
+    [navigate, page, doc, openNodePanel],
   );
 
-  /** Shows a block from the side panel: opens its level and selects it. */
-  const selectNode = useCallback(
-    (scope: string, id: string) => {
-      const item = doc ? locateRef(doc, scope, id) : undefined;
-      if (item) onTreeOpen(item);
-    },
-    [doc, onTreeOpen],
-  );
-
-  useEffect(() => {
-    if (!pendingSelect || !view || flow.key !== flowKey(state.file, view)) return;
-    const match = flow.nodes.find((n) => n.data.view.ref?.scope === pendingSelect.scope && n.data.view.ref.id === pendingSelect.id);
-    if (match) {
-      const v = match.data.view;
-      setPanel(v.unexplored ? { type: 'unexplored', node: v } : { type: 'node', node: v });
-      // Bring the chosen block into view once the canvas has resized for the panel.
-      setTimeout(() => void fitView({ nodes: [{ id: match.id }], padding: 0.6, maxZoom: 1.2, duration: 250 }), 260);
-    }
-    setPendingSelect(null);
-  }, [pendingSelect, flow, view, fitView, state.file]);
+  /** Shows a block from the side panel: fits its view and selects it. */
+  const selectNode = useCallback((scope: string, id: string) => void showRef(scope, id), [showRef]);
 
   const panelNode = panel && (panel.type === 'node' || panel.type === 'unexplored') ? panel.node : null;
-  const selectedId = panelNode ? panelNode.id : null;
+  const selectedId = panelNode ? panelId : null;
   const selectedKey = panelNode?.ref ? `${panelNode.ref.scope}/${panelNode.ref.id}` : null;
   const selectedWire = panel?.type === 'wire' ? panel.edge.wireIds[0] : null;
   const hoveredEdge = tip ? tip.edge.id : null;
 
-  const nodes = useMemo(
+  const nodes = useMemo<PageFlowNode[]>(
     () =>
-      flow.nodes.map((n) => {
+      (flow?.nodes ?? []).map((n) => {
+        if (isViewNode(n)) {
+          const current = n.data.pageView.key === currentView;
+          return current === n.data.current ? n : { ...n, data: { ...n.data, current } };
+        }
         const v = n.data.view;
+        return { ...n, data: { ...n.data, showChanges, selected: n.id === selectedId, highlighted: highlight.has(v.ref?.id ?? v.id) } };
+      }),
+    [flow?.nodes, showChanges, selectedId, highlight, currentView],
+  );
+  const edges = useMemo<PageFlowEdge[]>(
+    () =>
+      (flow?.edges ?? []).map((e) => {
+        if (!isTyped(e)) return e;
+        const d = e.data;
+        const off = d.viewKey !== undefined ? flow?.offsets.get(d.viewKey) : undefined;
         return {
-          ...n,
-          data: { ...n.data, showChanges, selected: v.id === selectedId, highlighted: highlight.has(v.ref?.id ?? v.id) },
+          ...e,
+          data: {
+            ...d,
+            route: off && d.route ? d.route.map((p) => ({ x: p.x + off.x, y: p.y + off.y })) : d.route,
+            showChanges,
+            hovered: e.id === hoveredEdge,
+            highlighted: d.view.wireIds.some((w) => highlight.has(w) || w === selectedWire),
+          },
         };
       }),
-    [flow.nodes, showChanges, selectedId, highlight],
-  );
-  const edges = useMemo(
-    () =>
-      flow.edges.map((e) => ({
-        ...e,
-        data: {
-          ...e.data!,
-          showChanges,
-          hovered: e.id === hoveredEdge,
-          highlighted: e.data!.view.wireIds.some((w) => highlight.has(w) || w === selectedWire),
-        },
-      })),
-    [flow.edges, showChanges, hoveredEdge, highlight, selectedWire],
+    [flow?.edges, flow?.offsets, showChanges, hoveredEdge, highlight, selectedWire],
   );
 
   const { edit: applyDocEdit, save: saveDraft, discard } = state;
@@ -453,15 +597,16 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
   }, [doc, panel]);
   // Several blocks selected: the panel offers one reference for all of them.
   const selectedRefs = useMemo(
-    () => flow.nodes.flatMap((n) => (n.selected && n.data.view.ref && !n.data.view.connector ? [n.data.view.ref] : [])),
-    [flow.nodes],
+    () => (flow?.nodes ?? []).flatMap((n) => (n.selected && !isViewNode(n) && n.data.view.ref && !n.data.view.connector ? [n.data.view.ref] : [])),
+    [flow?.nodes],
   );
   const shownPanel = useMemo<Panel>(() => {
     if (selectedRefs.length > 1) return { type: 'selection', refs: selectedRefs };
     if (!panel || (panel.type !== 'node' && panel.type !== 'unexplored')) return panel;
-    const live = flow.nodes.find((n) => n.id === panel.node.id)?.data.view;
-    return live && live !== panel.node ? { ...panel, node: live } : panel;
-  }, [panel, flow.nodes, selectedRefs]);
+    const live = flow?.nodes.find((n) => n.id === panelId);
+    const v = live && !isViewNode(live) ? live.data.view : undefined;
+    return v && v !== panel.node && v.ref?.id === panel.node.ref?.id ? { ...panel, node: v } : panel;
+  }, [panel, panelId, flow?.nodes, selectedRefs]);
 
   const openRisks = (doc?.risks ?? []).filter((r) => r.status === 'open').length;
   const errors = state.issues.filter((i) => i.level === 'error');
@@ -471,7 +616,7 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
       {doc && navOpen && (
         <NavPanel
           doc={doc}
-          path={view?.path ?? []}
+          path={currentPv?.path ?? []}
           selectedKey={selectedKey}
           showChanges={showChanges}
           onOpen={onTreeOpen}
@@ -488,16 +633,12 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
           </button>
         )}
         <div className="lb-level">
-          {view && view.breadcrumb.length > 1 ? (
-            <>
-              <button className="lb-up" onClick={goUp} title="Up one level (Esc)">
-                ↑ {view.breadcrumb[view.breadcrumb.length - 2]!.label}
-              </button>
-              <strong>{view.breadcrumb[view.breadcrumb.length - 1]!.label}</strong>
-            </>
-          ) : (
-            <strong>{doc ? 'Overview' : 'agentic-fbd'}</strong>
+          {backPv && currentPv && (
+            <button className="lb-up" onClick={goBack} title="Back (Esc)">
+              ↑ {backPv.label}
+            </button>
           )}
+          <strong>{doc ? (target?.type === 'page' ? doc.subject.title : (currentPv?.label ?? doc.subject.title)) : 'agentic-fbd'}</strong>
         </div>
         <div className="lb-spacer" />
         {!state.connected && state.loaded && <span className="lb-chip lb-chip-offline">offline</span>}
@@ -506,11 +647,15 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
             layout not saved
           </span>
         )}
-        {doc && arrangedByHand && atFileLevel && (
+        {autoLayout && (
           <button
             className="lb-pill"
             onClick={resetLayout}
-            title={`Lay this level out automatically again (drops its positions from ${layoutFileName(state.file)})`}
+            title={
+              autoLayout === 'frames'
+                ? `Place every frame automatically again (drops the frame places from ${layoutFileName(state.file)})`
+                : `Lay this view out automatically again (drops its positions from ${layoutFileName(state.file)})`
+            }
           >
             Auto layout
           </button>
@@ -548,9 +693,9 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
       )}
 
       <div className="lb-stage">
-        <div className="lb-canvas">
+        <div className="lb-canvas" ref={canvasRef}>
           {doc ? (
-            <ReactFlow
+            <ReactFlow<PageFlowNode, PageFlowEdge>
               nodes={nodes}
               edges={edges}
               nodeTypes={nodeTypes}
@@ -561,13 +706,15 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
               nodeClickDistance={4}
               onNodesChange={onNodesChange}
               onNodeDragStop={onNodeDragStop}
-              onSelectionDragStop={onNodeDragStop}
+              onSelectionDragStop={onSelectionDragStop}
               multiSelectionKeyCode={['Meta', 'Control', 'Shift']}
               // Nothing in the diagram is deleted from the canvas.
               deleteKeyCode={null}
               zoomOnDoubleClick={false}
-              minZoom={0.15}
+              minZoom={0.02}
               maxZoom={2.5}
+              onMoveStart={onMoveStart}
+              onMoveEnd={onMoveEnd}
               onNodeClick={onNodeClick}
               onNodeDoubleClick={onNodeDoubleClick}
               // An edge click handler also keeps React Flow from marking edges "inactive"
@@ -631,17 +778,58 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
   );
 }
 
-/** Identifies a level in a diagram at a detail: the viewport is fitted again when it changes. */
-function flowKey(file: string, view: ViewModel): string {
-  return `${file}|${view.path.join('/')}|${view.detail}`;
+// ---- The page on the canvas -----------------------------------------------------------------
+
+function isViewNode(n: PageFlowNode): n is ViewFlowNode {
+  return n.type === 'view';
 }
 
-function boxesOf(nodes: readonly LogicFlowNode[]): Map<string, Box> {
-  return new Map(nodes.map((n) => [n.id, { x: n.position.x, y: n.position.y, width: n.width ?? 0, height: n.height ?? 0 }]));
+function isTyped(e: PageFlowEdge): e is LogicFlowEdge & { data: NonNullable<LogicFlowEdge['data']> } {
+  return e.type === 'typed' && !!e.data;
 }
 
-/** Writes positions and frame sizes back into the React Flow nodes. */
-function withBoxes(nodes: readonly LogicFlowNode[], boxes: ReadonlyMap<string, Box>): LogicFlowNode[] {
+/** What placeFrames needs to know of each laid-out view. */
+function frameBoxes(page: Page, laid: LaidView[]) {
+  const byKey = new Map(page.views.map((v) => [v.key, v]));
+  return laid.map((l) => ({ key: l.key, parent: byKey.get(l.key)?.parent ?? null, kind: byKey.get(l.key)!.kind, width: l.width, height: l.height }));
+}
+
+/** The page flow with the top frame's header, each wire's view, and what dragging needs. */
+function toCanvasFlow(f: PageFlow, laid: LaidView[], doc: LogicDoc, hand: Record<string, SavedPosition>): CanvasFlow {
+  const edgeView = new Map<string, string>();
+  for (const l of laid) for (const e of l.view.edges) edgeView.set(canvasId(l.key, e.id), l.key);
+  const nodes = f.nodes.map((n): PageFlowNode => {
+    if (!isViewNode(n)) return n;
+    // The frame lets clicks and pans through; its name is the handle to drag it by.
+    const style = { ...n.style, pointerEvents: 'none' as const };
+    return n.data.pageView.kind === 'top' ? { ...n, style, data: { ...n.data, intent: doc.subject.intent, scope: doc.subject.scope } } : { ...n, style };
+  });
+  const edges = f.edges.map((e): PageFlowEdge => (isTyped(e) ? { ...e, data: { ...e.data, viewKey: edgeView.get(e.id) } } : e));
+  return { ...f, nodes, edges, views: new Map(laid.map((l) => [l.key, l.view])), offsets: new Map(), hand };
+}
+
+/** The room a view leaves above its content (the top-level view's header). */
+function topPadding(f: CanvasFlow, key: string): number {
+  return VIEW_PADDING.top + (f.page.views.find((v) => v.key === key)?.kind === 'top' ? TOP_HEADER_HEIGHT : 0);
+}
+
+/** The view node id of a canvas id in view `key`. */
+function plainId(key: string, id: string): string {
+  return key ? id.slice(key.length + 1) : id;
+}
+
+/** The boxes of one view's nodes, keyed by view node id, relative to their parents. */
+function viewBoxes(nodes: readonly PageFlowNode[], key: string): Map<string, Box> {
+  const out = new Map<string, Box>();
+  for (const n of nodes) {
+    if (isViewNode(n) || n.data.viewKey !== key) continue;
+    out.set(plainId(key, n.id), { x: n.position.x, y: n.position.y, width: n.width ?? 0, height: n.height ?? 0 });
+  }
+  return out;
+}
+
+/** Writes positions and sizes back into the React Flow nodes, keyed by canvas id. */
+function withBoxes(nodes: readonly PageFlowNode[], boxes: ReadonlyMap<string, Box>): PageFlowNode[] {
   return nodes.map((n) => {
     const b = boxes.get(n.id);
     if (!b) return n;
@@ -652,39 +840,155 @@ function withBoxes(nodes: readonly LogicFlowNode[], boxes: ReadonlyMap<string, B
       ...n,
       position: moved ? { x: b.x, y: b.y } : n.position,
       ...(resized ? { width: b.width, height: b.height, style: { ...n.style, width: b.width, height: b.height } } : {}),
-    };
+    } as PageFlowNode;
   });
 }
 
-function toFlow(view: ViewModel, layout: Layout, file: string, stamp: number): Flow {
-  const nodes: LogicFlowNode[] = view.nodes.map((v) => {
-    const box = layout.boxes.get(v.id);
-    const size = v.type === 'frame' ? { width: box?.width ?? 200, height: box?.height ?? 120 } : nodeSize(v);
-    return {
-      id: v.id,
-      type: flowType(v),
-      position: { x: box?.x ?? 0, y: box?.y ?? 0 },
-      parentId: v.parentFrame,
-      width: size.width,
-      height: size.height,
-      // A frame is dragged by its label; the rest of it lets clicks and pans through.
-      style: { width: size.width, height: size.height, ...(v.type === 'frame' ? { pointerEvents: 'none' as const } : {}) },
-      dragHandle: v.type === 'frame' ? '.lb-frame-label' : undefined,
-      zIndex: v.type === 'frame' ? 0 : 2,
-      data: { view: v, selected: false, highlighted: false, showChanges: false },
-    };
-  });
-  const edges: LogicFlowEdge[] = view.edges.map((e) => ({
-    id: e.id,
-    source: e.source,
-    target: e.target,
-    sourceHandle: `out:${e.sourceHandle}`,
-    targetHandle: `in:${e.targetHandle}`,
-    type: 'typed',
-    zIndex: 1,
-    selectable: false,
-    data: { view: e, route: layout.routes.get(e.id), highlighted: false, hovered: false, showChanges: false },
-  }));
-  // Fit the viewport when the level changes, not on reloads or mode switches.
-  return { key: flowKey(file, view), level: levelKey(view.path), view, stamp, nodes, edges };
+/** Each frame's box on the page, from its node. */
+function framesOf(nodes: readonly PageFlowNode[]): Map<string, Box> {
+  const out = new Map<string, Box>();
+  for (const n of nodes) if (isViewNode(n)) out.set(n.data.pageView.key, { x: n.position.x, y: n.position.y, width: n.width ?? 0, height: n.height ?? 0 });
+  return out;
+}
+
+/** Frame boxes with canvas ids, for withBoxes. */
+function frameEntry(key: string, box: Box): [string, Box] {
+  return [frameId(key), box];
+}
+
+/** The flow with new frame boxes, the frames map and the offsets of the views whose frame moved. */
+function withFrames(f: CanvasFlow, nodes: PageFlowNode[], next: ReadonlyMap<string, Box>): CanvasFlow {
+  const before = framesOf(nodes);
+  const offsets = new Map(f.offsets);
+  for (const [key, box] of next) {
+    const was = before.get(key);
+    if (!was || (was.x === box.x && was.y === box.y)) continue;
+    const off = offsets.get(key) ?? { x: 0, y: 0 };
+    offsets.set(key, { x: off.x + box.x - was.x, y: off.y + box.y - was.y });
+  }
+  const moved = withBoxes(nodes, new Map([...next].map(([key, box]) => frameEntry(key, box))));
+  return { ...f, nodes: moved, frames: framesOf(moved), offsets };
+}
+
+/** Applies a drag step: frames move with their contents, blocks move inside their view. */
+function moveNodes(f: CanvasFlow, moves: { id: string; x: number; y: number }[]): CanvasFlow {
+  const byId = new Map(f.nodes.map((n) => [n.id, n]));
+  const frameMoves = new Map<string, Box>();
+  const blockMoves = new Map<string, { id: string; x: number; y: number }[]>();
+  for (const m of moves) {
+    const n = byId.get(m.id);
+    if (!n) continue;
+    if (isViewNode(n)) frameMoves.set(n.data.pageView.key, { x: Math.round(m.x), y: Math.round(m.y), width: n.width ?? 0, height: n.height ?? 0 });
+    else blockMoves.set(n.data.viewKey, [...(blockMoves.get(n.data.viewKey) ?? []), { ...m, id: plainId(n.data.viewKey, m.id) }]);
+  }
+  let nodes = f.nodes;
+  const grown = new Map<string, Box>();
+  for (const [key, list] of blockMoves) {
+    const view = f.views.get(key);
+    if (!view) continue;
+    const viewNodes = new Map(view.nodes.map((n) => [n.id, n]));
+    const boxes = viewBoxes(nodes, key);
+    for (const m of list) {
+      const box = boxes.get(m.id);
+      if (!box) continue;
+      // Whole pixels, as they are saved. Only a block dragged alone snaps to its wires.
+      box.x = Math.round(m.x);
+      box.y = Math.round(moves.length === 1 ? snapToWires(viewNodes, boxes, view.edges, m.id, m.y) : m.y);
+    }
+    const fitted = fitFrames(view.nodes, boxes, false);
+    nodes = withBoxes(nodes, new Map([...fitted].map(([id, b]) => [canvasId(key, id), b])));
+    // The view's frame grows to keep its content while dragging.
+    const frame = f.frames.get(key);
+    if (!frame) continue;
+    const top = view.nodes.filter((n) => !n.parentFrame && fitted.has(n.id)).map((n) => fitted.get(n.id)!);
+    const width = Math.max(frame.width, ...top.map((b) => Math.ceil(b.x + b.width + VIEW_PADDING.right)));
+    const height = Math.max(frame.height, ...top.map((b) => Math.ceil(b.y + b.height + VIEW_PADDING.bottom)));
+    if (width !== frame.width || height !== frame.height) grown.set(key, { ...frame, width, height });
+  }
+  return withFrames({ ...f, nodes }, nodes, new Map([...grown, ...frameMoves]));
+}
+
+interface DropResult {
+  flow: CanvasFlow;
+  /** What to save: view positions and frame places. */
+  levels: LayoutFile['levels'];
+  frames: LayoutFile['frames'];
+}
+
+/**
+ * Blocks dropped in views `keys`: inline frames and the view frame hug their content (the content
+ * stays where it is on screen), a hand-placed frame keeps its new place, and the automatic frames
+ * are placed again around the new sizes.
+ */
+function dropBlocks(f: CanvasFlow, keys: string[]): DropResult {
+  let nodes = f.nodes;
+  const levels: LayoutFile['levels'] = {};
+  const savedFrames: LayoutFile['frames'] = {};
+  const hand = { ...f.hand };
+  const next = new Map<string, Box>();
+  for (const key of keys) {
+    const view = f.views.get(key);
+    const frame = f.frames.get(key);
+    if (!view || !frame) continue;
+    const boxes = fitFrames(view.nodes, viewBoxes(nodes, key), true);
+    const top = view.nodes.filter((n) => !n.parentFrame && boxes.has(n.id)).map((n) => boxes.get(n.id)!);
+    if (top.length) {
+      const dx = VIEW_PADDING.left - Math.min(...top.map((b) => b.x));
+      const dy = topPadding(f, key) - Math.min(...top.map((b) => b.y));
+      for (const b of top) {
+        b.x += dx;
+        b.y += dy;
+      }
+      const box = {
+        x: frame.x - dx,
+        y: frame.y - dy,
+        width: Math.ceil(Math.max(...top.map((b) => b.x + b.width)) + VIEW_PADDING.right),
+        height: Math.ceil(Math.max(...top.map((b) => b.y + b.height)) + VIEW_PADDING.bottom),
+      };
+      next.set(key, box);
+      if (hand[key] && (dx || dy)) {
+        hand[key] = { x: box.x, y: box.y };
+        savedFrames[key] = hand[key];
+      }
+    }
+    nodes = withBoxes(nodes, new Map([...boxes].map(([id, b]) => [canvasId(key, id), b])));
+    levels[key] = snapshot(boxes, view.nodes.map((n) => n.id));
+  }
+  // The frame moved opposite to its content: the content stays put, and so do its routes.
+  const hugged = withBoxes(nodes, new Map([...next].map(([key, box]) => frameEntry(key, box))));
+  const flow = replaceFrames({ ...f, nodes: hugged, frames: framesOf(hugged), hand });
+  return { flow, levels, frames: savedFrames };
+}
+
+/** Frames dropped by hand: each moves down until it is clear of the others, and keeps its place. */
+function dropFrames(f: CanvasFlow, keys: string[]): DropResult {
+  const boxes = framesOf(f.nodes);
+  const hand = { ...f.hand };
+  const frames: LayoutFile['frames'] = {};
+  for (const key of keys) {
+    const box = boxes.get(key);
+    if (!box) continue;
+    const others = [...boxes].filter(([k]) => k !== key).map(([, b]) => b);
+    while (others.some((o) => overlaps(box, o))) box.y += PLACE_STEP;
+    hand[key] = { x: box.x, y: box.y };
+    frames[key] = hand[key];
+  }
+  const moved = withFrames({ ...f, hand }, f.nodes, boxes);
+  return { flow: replaceFrames(moved), levels: {}, frames };
+}
+
+/** Places the automatic frames again (hand-placed ones keep their place). */
+function replaceFrames(f: CanvasFlow): CanvasFlow {
+  const sizes = framesOf(f.nodes);
+  const list = f.page.views
+    .filter((v) => sizes.has(v.key))
+    .map((v) => ({ key: v.key, parent: v.parent, kind: v.kind, width: sizes.get(v.key)!.width, height: sizes.get(v.key)!.height }));
+  const places = placeFrames(list, f.hand);
+  const next = new Map<string, Box>();
+  for (const [key, at] of places) next.set(key, { ...sizes.get(key)!, x: at.x, y: at.y });
+  return withFrames(f, f.nodes, next);
+}
+
+function overlaps(a: Box, b: Box): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 }
