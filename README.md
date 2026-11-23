@@ -7,7 +7,7 @@ Website: https://afbd.gabocodes.com
 agentic-fbd is a two-way translation between what you have in mind and what Claude proposes.
 Both sides meet in a **function block diagram**: the block language used to program PLCs, with
 typed inputs and outputs, wires, and layers you open with a double-click. You read it in a live
-local viewer, and Claude reads it as an exact guide.
+local viewer that shows every layer on one canvas, and Claude reads it as an exact guide.
 
 ![A design diagram: an "Other" option with free text added to a questionnaire wizard](docs/images/viewer-design.png)
 
@@ -102,8 +102,8 @@ simple tasks it doesn't offer it at all.
   Design, committing the diagram, troubleshooting.
 - [How the skill behaves](docs/skill.md): when Claude uses it, the overview request, both modes,
   how the skill is organized, the files it writes, the edit loop with the viewer.
-- [The viewer](docs/viewer.md): every panel and control, editing, Copy for agent, arranging by
-  hand.
+- [The viewer](docs/viewer.md): the canvas of frames, moving around, Pages and Layers, every
+  control, editing, Copy for agent, arranging by hand.
 - [Blocks, wires and types](docs/blocks.md): the detail levels, every block kind and field, with
   a complete example.
 - [CLI](docs/cli.md): `new`, `validate` and `open`, exit codes, and every issue code with the

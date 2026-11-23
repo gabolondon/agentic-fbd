@@ -320,7 +320,8 @@ found.
 - There is one diagram file per subject, in the `logic/` folder of the repo being worked on. A
   later change to the same area updates that file. Old versions live in git history, not as
   copies.
-- The **layout** file holds the positions you set by dragging blocks. Claude never writes or
+- The **layout** file holds the positions and frame places you set by dragging blocks and
+  frames. Claude never writes or
   edits it, and leaves it in place when it changes the diagram. Blocks it does not mention are
   laid out automatically.
 - The **draft** file holds your unsaved edits from the viewer. The **review** file is created
@@ -337,7 +338,7 @@ block kind is explained in [blocks.md](blocks.md).
 
 1. Claude writes or updates the JSON (a new file starts from `new`), runs `validate` until it
    exits with 0, starts `open` the first time only, and gives you the URL.
-2. Claude says briefly what the diagram shows and where to look: the risks, or the focus level.
+2. Claude says briefly what the diagram shows and where to look: the risks, or the focus view.
 3. You ask for changes in the chat, or paste a request copied from the viewer. Claude edits the
    JSON, validates, and says what changed. The viewer reloads by itself, so it is never
    restarted after an edit.

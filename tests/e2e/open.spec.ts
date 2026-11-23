@@ -1225,3 +1225,45 @@ test('the ? button shows the legend and the shortcuts', async ({ page }) => {
     opened.child.kill();
   }
 });
+
+// ---- Speed (design spec §7, criterion 8) -------------------------------------------------------
+
+test('the landing page at Story shows its 7 frames within two seconds', async ({ page }) => {
+  const opened = await open(join(root, 'logic/landing-page.logic.json'));
+  const errors = trackErrors(page);
+  const frames = page.locator('.react-flow__node-view');
+  try {
+    const start = Date.now();
+    await page.goto(`${opened.url}#/?detail=story`);
+    await expect(frames).toHaveCount(7, { timeout: 5000 });
+    for (const frame of await frames.all()) await expect(frame).toBeVisible({ timeout: 5000 });
+    const elapsed = Date.now() - start;
+    console.log(`landing page at Story: 7 frames visible in ${elapsed} ms`);
+    expect(elapsed).toBeLessThan(2000);
+
+    // Pan with the mouse for a second, from an empty spot of the canvas: no console errors.
+    await settle(page);
+    const spot = await page.evaluate(() => {
+      const box = document.querySelector('.lb-canvas')!.getBoundingClientRect();
+      for (let y = box.top + 20; y < box.bottom - 20; y += 16)
+        for (let x = box.left + 20; x < box.right - 20; x += 16)
+          if (document.elementFromPoint(x, y)?.classList.contains('react-flow__pane')) return { x, y };
+      return null;
+    });
+    expect(spot).not.toBeNull();
+    const before = await page.locator('.react-flow__viewport').evaluate((el) => (el as HTMLElement).style.transform);
+    await page.mouse.move(spot!.x, spot!.y);
+    await page.mouse.down();
+    const panStart = Date.now();
+    for (let i = 1; Date.now() - panStart < 1000; i++) {
+      await page.mouse.move(spot!.x + Math.sin(i / 6) * 160, spot!.y + Math.cos(i / 6) * 90);
+      await page.waitForTimeout(16);
+    }
+    await page.mouse.up();
+    const after = await page.locator('.react-flow__viewport').evaluate((el) => (el as HTMLElement).style.transform);
+    expect(after).not.toEqual(before);
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});

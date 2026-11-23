@@ -8895,7 +8895,7 @@ function validateText(text) {
 }
 
 // packages/core/src/layoutFile.ts
-var LAYOUT_VERSION = "0.1";
+var LAYOUT_VERSION = "0.2";
 var DIAGRAM_SUFFIX = ".logic.json";
 function layoutFileName(diagram) {
   const base2 = diagram.endsWith(DIAGRAM_SUFFIX) ? diagram.slice(0, -DIAGRAM_SUFFIX.length) : diagram;
@@ -8904,34 +8904,44 @@ function layoutFileName(diagram) {
 var MAX_COORD = 1e6;
 function parseLayout(value) {
   if (!isObject(value) || !isObject(value.levels)) return null;
+  if (value.frames !== void 0 && !isObject(value.frames)) return null;
   const levels = {};
   for (const [key, entries] of Object.entries(value.levels)) {
-    if (!isObject(entries)) return null;
-    const level = {};
-    for (const [id, pos] of Object.entries(entries)) {
-      if (!isObject(pos) || !isCoord(pos.x) || !isCoord(pos.y)) return null;
-      level[id] = { x: Math.round(pos.x), y: Math.round(pos.y) };
-    }
+    const level = parsePositions(entries);
+    if (!level) return null;
     if (Object.keys(level).length > 0) levels[key] = level;
   }
-  return { version: LAYOUT_VERSION, levels };
+  const frames = parsePositions(value.frames ?? {});
+  if (!frames) return null;
+  return { version: LAYOUT_VERSION, levels, frames };
+}
+function parsePositions(value) {
+  if (!isObject(value)) return null;
+  const out = {};
+  for (const [id, pos] of Object.entries(value)) {
+    if (!isObject(pos) || !isCoord(pos.x) || !isCoord(pos.y)) return null;
+    out[id] = { x: Math.round(pos.x), y: Math.round(pos.y) };
+  }
+  return out;
 }
 function formatLayout(layout) {
-  const levels = Object.keys(layout.levels).sort().map((key) => {
-    const level = layout.levels[key];
-    const rows = Object.keys(level).sort().map((id) => `      ${JSON.stringify(id)}: { "x": ${level[id].x}, "y": ${level[id].y} }`);
-    return `    ${JSON.stringify(key)}: {
-${rows.join(",\n")}
-    }`;
-  });
-  const body = levels.length ? `{
+  const levels = Object.keys(layout.levels).sort().map((key) => `    ${JSON.stringify(key)}: ${positionsBlock(layout.levels[key], "      ", "    ")}`);
+  const levelsBody = levels.length ? `{
 ${levels.join(",\n")}
   }` : "{}";
+  const framesBody = positionsBlock(layout.frames ?? {}, "    ", "  ");
   return `{
   "version": ${JSON.stringify(LAYOUT_VERSION)},
-  "levels": ${body}
+  "levels": ${levelsBody},
+  "frames": ${framesBody}
 }
 `;
+}
+function positionsBlock(positions, indent, closeIndent) {
+  const rows = Object.keys(positions).sort().map((id) => `${indent}${JSON.stringify(id)}: { "x": ${positions[id].x}, "y": ${positions[id].y} }`);
+  return rows.length ? `{
+${rows.join(",\n")}
+${closeIndent}}` : "{}";
 }
 function isObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -9378,7 +9388,7 @@ async function listDiagrams(dir, opened) {
 async function saveLayout(req, target) {
   const layout = parseLayout(await readJsonBody(req, MAX_LAYOUT_BYTES));
   if (!layout) throw new Error("not a layout");
-  if (Object.keys(layout.levels).length === 0) {
+  if (Object.keys(layout.levels).length === 0 && Object.keys(layout.frames).length === 0) {
     await unlink(target).catch(() => void 0);
     return;
   }

@@ -23,11 +23,8 @@ a change in the chat, the diagram updates in front of you. The [CLI page](cli.md
 flags (`--port`, `--no-open`). How the agent decides when to write or offer a diagram is on the
 [skill page](skill.md).
 
-The address keeps the level, the Before/After choice, the diagram you are looking at and the
-position of the **Detail** dial (`#/group-id?mode=before&file=other.logic.json&detail=flow`), so
-a reload puts you back where you were. An address that asks for more detail than the file has,
-such as an old link to a file that was written again at a lower level, shows the file at its own
-level.
+The address remembers where you are, so a reload puts you back there. See
+[The address](#the-address).
 
 ## The screen
 
@@ -35,38 +32,113 @@ level.
 
 The screen has four parts:
 
-- **Structure panel** on the left: the subject, the other diagrams, a tree of levels and blocks,
-  and a legend.
-- **Top bar**: where you are, plus the controls that apply to the whole level.
-- **Canvas** in the middle: the diagram of the current level. Zoom with the mouse wheel or the
-  zoom buttons in the bottom left corner. Drag the background to pan.
+- **Left bar**: the page title and mode, the diagrams in the folder (**Pages**) and the tree of
+  the diagram on screen (**Layers**).
+- **Top bar**: the view you are on, plus the controls that apply to the whole diagram.
+- **Canvas** in the middle: every view of the diagram, each in a frame. Zoom with the mouse wheel
+  or the zoom buttons in the bottom left corner. Drag the background to pan.
 - **Side panel** on the right: opens when you click a block or wire, or the **Risks** button.
 
 ## Reading a diagram
 
-### Structure panel
+### Views and frames
 
-The panel has four parts, from top to bottom.
+A diagram is made of layers. Each layer you can open is a **view**, and the canvas shows every
+view of the diagram at once, each inside a frame with its name above it, the way a design tool
+shows the frames of a page.
 
-- **Header.** A chip says **Understand** or **Design**. Under it are the subject's title, its
-  intent and its scope (`Scope · ...`).
-- **Diagrams.** Shown only when the folder holds more than one `*.logic.json` file. The one on
-  screen has a filled marker. Click another to open it. A small dot next to a diagram means it
-  has unsaved edits (see [Draft](#the-draft-save-and-discard)).
-- **Structure.** A tree with **Overview** at the top, then every block of the diagram. Groups
-  and reusable blocks can be expanded with the arrow on their row. Click a row to go to that
-  level and select the block. A group you haven't explored yet is shown in italics. Two kinds of
-  dot may appear on a row:
-  - a change mark (new, modified, removed or affected), in a Design diagram when you are in the
-    **After** view;
-  - an **Open risk** dot (a hollow ring).
-- **Legend.** The icon of each block kind (Trigger, Function, State, Decision, External,
-  Result, Reusable block, Group), and the wire colors: **new**, **modified** and **removed**
-  (Design only), **type meaning differs**, and **type mismatch**. A short hint at the bottom
-  repeats how to arrange and select blocks.
+A diagram has these views:
 
-The **☰** button at the left of the top bar hides or shows the panel (**Hide structure** and
-**Show structure**).
+- **the top level**, named after the subject. Its frame has a header with the subject's intent
+  and its scope (`Scope · ...`);
+- **one per group drawn as a closed box**, at any depth;
+- **one per reusable block that has a body**, whatever the number of its instances. Its name has
+  the `◆` icon.
+
+A group small enough to fit in its parent is drawn inline, as a dashed frame around its children
+(up to 25 blocks per view). It is not a view of its own, just a layer of the view that holds it.
+A larger group is drawn as a closed box, and its contents are in its own view.
+
+The frames sit as a tree: the top level first, each child view below its parent, siblings left
+to right in the order their boxes appear in the parent. The views of reusable blocks go in a row
+at the end. A faint dashed line runs from a closed box to the frame of its view, so the tree
+stays visible when you zoom out. Frames never overlap.
+
+Which views exist depends on the **Detail** dial and on **Before / After**: at **Story** every
+group is a closed box, so a diagram has more views than at **Full**. The frames and the Layers
+tree are rebuilt together on every change, so they always agree.
+
+Inside a view, a wire that comes from or goes to something in another view ends in a boundary
+pin with the name of the outside end. Its tooltip says where the wire comes from or goes to.
+The pins of a reusable block's view are the block's own ports.
+
+### Moving around
+
+Moving around is moving the camera over the page. A click selects and never changes the zoom; a
+double-click zooms to something.
+
+| Action | Result |
+|---|---|
+| Click a block | Selects it and opens its panel. If it is partly off screen, the camera pans just enough to show it. |
+| Click a frame name | Selects the frame. |
+| Double-click a closed box or a reusable block | The camera fits that block's view. |
+| Double-click an unexplored group | Opens its panel. |
+| Double-click the label of a group drawn inline | The camera fits its dashed frame. |
+| Double-click a frame name | The camera fits that view. |
+| Click a labeled flag | Highlights the other end of the wire, and pans only if it is off screen. |
+| Double-click a labeled flag | The camera fits the flag and the other end. |
+| Double-click a boundary pin | The camera fits both ends of the wire, in the two frames, and highlights the other end. The pin's panel has a **Show the other end** link that does the same. |
+| **Esc** | One step back: clears the selection, then closes the side panel, then fits the parent view, then the whole page. |
+| **Shift+1** | Fits the whole page. |
+| **Shift+2** | Fits the current view. |
+| **↑ Parent** in the top bar | Fits the parent view. |
+| Click a risk | The camera goes to the view that shows it and highlights what it points at. |
+
+The **current view** is the frame under the center of the screen. The top bar names it, its frame
+is outlined, and the Layers tree highlights its row. While the whole page is fitted, there is no
+current view and the top bar shows the diagram's title.
+
+The view of a reusable block has no single parent: **Esc** and **↑ Parent** go back to the view
+of the instance you double-clicked, or to the view of its first instance.
+
+Fitting one view never zooms out so far that labels are unreadable. Fitting the whole page has
+no such limit: far out, the page turns into a map.
+
+### Two zoom stages
+
+![The landing page diagram at Story detail, the whole page fitted and drawn as a map](images/viewer-map.png)
+
+- **Read**, closer in: everything the **Detail** dial allows.
+- **Map**, far out: blocks are plain shapes in the color of their kind, with no text and no
+  ports, and wires are thin. Frame names keep a fixed, readable size on screen. Change marks and
+  open-risk dots stay, so the map shows where a design changes things.
+
+The switch only changes how things are drawn; nothing moves. The page becomes a map below a zoom
+of 35% and reads again above 42%, so it does not flicker when you zoom around the threshold.
+
+### The left bar
+
+From top to bottom:
+
+- **Header.** The diagram's title and a chip that says **Understand** or **Design**.
+- **Pages.** Every `*.logic.json` file in the folder, also when there is only one. The one on
+  screen has a filled marker. Click another to open it. A small dot next to a page means it has
+  unsaved edits (see [Draft](#the-draft-save-and-discard)).
+- **Layers.** The tree of the diagram on screen: its views, and inside each view its blocks and
+  inline groups.
+  - A view row has a `#` icon (`◆` for the view of a reusable block) and bold text.
+  - A group drawn inline has the group icon and holds its children.
+  - A block row has the icon of its kind. A group you haven't explored yet is in italics.
+  - Two kinds of dot may appear on a row: a change mark (new, modified, removed or affected), in
+    a Design diagram in the **After** view, and an **Open risk** dot (a hollow ring).
+
+**Click a row** to select it (a block opens its panel). If it is off screen, the camera pans just
+enough to show it. The zoom does not change. **Double-click a row** to fit it (a view or an inline
+group) or to center on it (a block). The arrow on a row opens or closes it. The current view
+opens by itself, and so does the way to the selected row.
+
+The **☰** button at the left of the top bar hides or shows the left bar (**Hide layers** and
+**Show layers**).
 
 ### The top bar
 
@@ -74,40 +146,52 @@ From left to right:
 
 | Control | What it does |
 |---|---|
-| **☰** | Hides or shows the structure panel. |
-| **↑ Parent name** | Goes up one level. Its tooltip says **Up one level (Esc)**. Shown only when you are inside a group or a reusable block. |
-| Level name (bold) | The level you are on. At the top it reads **Overview**. |
+| **☰** | Hides or shows the left bar. |
+| **↑ Parent name** | Fits the parent view. Its tooltip says **Fit the parent view: <name> (Esc)**. Shown only when the current view has a parent. |
+| View name (bold) | The current view. While the whole page is fitted, the diagram's title. |
 | **offline** | Shown when the viewer lost its connection to the local server. The diagram on screen is the last one it received. |
 | **layout not saved** | Shown when the arrangement you made by hand could not be written. It is kept until you reload. |
-| **Auto layout** | Shown only when the current level has positions you set by hand, and the **Detail** dial is on the file's own level. Goes back to the automatic arrangement. |
+| **Auto layout** | Shown only when the **Detail** dial is on the file's own level and there is something placed by hand to undo: the positions in the current view, or, with the whole page fitted, the places of the frames. See [Arranging by hand](#arranging-by-hand). |
 | **Story** / **Flow** / **Full** | The **Detail** dial: how much of the diagram is on screen. It starts on the level the file was written at. See [Detail](#detail). |
 | **Before** / **After** | Shown only for a Design diagram. See [Before and After](#before-and-after). |
 | **Risks** and a count | Shown only when the diagram has risks. The count is the number of open risks. Click to open the risk list. |
+| Fit page | Fits the whole page (**Shift+1**). |
+| **?** | The legend and the keyboard shortcuts. |
+
+The **?** popover shows the icon of each block kind (Trigger, Function, State, Decision,
+External, Result, Reusable block, Group) and of a view, the wire colors (**new**, **modified** and
+**removed** in a Design diagram, **type meaning differs**, **type mismatch**), and the keyboard
+shortcuts. It closes with **Esc** or a click outside it.
 
 If the file on disk has validation errors, a banner appears under the bar: `N validation errors
 in <file> — showing the last valid version`, with the first eight messages. The viewer keeps
 showing the last version that was valid. Fix the file (or ask the agent) and the banner goes.
 
-### Levels
+### The address
 
-A diagram is made of layers. The top level is the **Overview**. A group or a reusable block can
-hold a level of its own.
+The address names the diagram, the view, the Before/After choice and the position of the
+**Detail** dial, so a reload puts you back where you were:
 
-- **Double-click** a group or a reusable block to go inside it. Blocks you can open show
-  **double-click** in small text. The panel of such a block also says **Double-click to see
-  inside.**
-- **Esc** goes back up. It steps back one thing at a time: first it clears the selection, then
-  it closes the side panel, then it goes up one level. (With the Risks list open, Esc skips the
-  panel step and goes up.)
-- The **↑** button in the top bar, or any row of the structure panel, also moves between
-  levels.
-- When a level is small enough, a group is drawn as a dashed frame with its children inside. A
-  larger one is drawn as a single block that you double-click.
-- Inside a level, a wire that comes from or goes to something outside it ends in a flag with
-  the name of the outside end. Its tooltip says where the wire comes from or goes to.
+| Address | Shows |
+|---|---|
+| `#/`, or nothing | The whole page. |
+| `#/.` | The top-level view. |
+| `#/group-id`, `#/outer/inner` | The view at that path. A path to a group drawn inline shows the frame of that group in the view that holds it. A path that no longer exists shows the top-level view. |
+| `?mode=before` | The Before view of a Design diagram. |
+| `?file=other.logic.json` | Another diagram of the folder. |
+| `?detail=flow` | The position of the **Detail** dial. |
 
-When a level opens, the view fits to it. It never zooms out so far that labels are unreadable.
-The zoom buttons in the bottom left are zoom in, zoom out and fit view.
+For example: `#/billing?mode=before&file=other.logic.json&detail=flow`. While the whole page is
+fitted, the address names no view. An address that asks for more detail than the file has, such
+as an old link to a file that was written again at a lower level, shows the file at its own
+level.
+
+Opening a diagram with nothing in the address fits the whole page. A diagram with only one view
+shows that view, readable. A Design diagram with a `focus` fits the view that holds it (or the
+dashed frame of the focus, when it is drawn inline).
+
+A live reload never moves the camera. Changing the **Detail** dial or **Before / After** keeps
+the current view when it still exists, and fits the whole page when it does not.
 
 ### Detail
 
@@ -125,7 +209,7 @@ diagram as a Story:
 | Ports | Hidden. A decision keeps its branch names. | Names | Names |
 | Wires | One per pair of blocks | As written | As written |
 | Types, type colors, type warnings, types in wire tooltips | Hidden | Hidden | Shown |
-| Groups | Always closed. Double-click one to open it as a level of its own. | Drawn inline when the level is small enough | Drawn inline when the level is small enough |
+| Groups | Always closed boxes, each with a view of its own | Drawn inline when the view is small enough | Drawn inline when the view is small enough |
 | Block panel | **What it does**, **Code**, **Risks**, **Note for agent** | Adds **How it works**, the trigger's **Context**, **Where it lives** for a state, and the **Inputs** and **Outputs** port names | Adds the types and the **Data** box, which takes the place of the port lists and **Where it lives** |
 | Change marks and risk dots | Shown | Shown | Shown |
 
@@ -181,8 +265,9 @@ differently: as a pair of arrow flags, one next to the output (**Goes to X**) an
 the input (**Comes from Y**). The viewer does this when a wire is very long, loops far back, or
 crosses several others. If a flag stands for several blocks, it shows a **⋯** icon.
 
-**Click a flag** to see the other end: the viewer zooms to the flag and the block or blocks it
-points at, and highlights them. A diagram can force a line or flags on a wire with `draw` (see
+**Click a flag** to see the other end: the viewer highlights the block or blocks it points at,
+and pans only if they are off screen. **Double-click** the flag to fit the flag and the other end
+on screen. A diagram can force a line or flags on a wire with `draw` (see
 [`format.md`](../skills/agentic-fbd/references/format.md)).
 
 ### The block panel
@@ -212,8 +297,9 @@ Click a block to open its panel on the right. Sections appear only when they hav
 
 A block with no description shows **No explanation yet. Ask the agent to describe this block.**
 
-A block that stands for something outside the level (a boundary flag) opens a short panel titled
-**Boundary**, which says where it connects to.
+A boundary pin, which stands for something in another view, opens a short panel titled
+**Boundary**, which says where it connects to. Its **Show the other end** link moves the camera
+to the other end, in its own frame, and highlights it.
 
 The **x** at the top right closes the panel and clears the selection. Clicking an empty part of
 the canvas closes it too (except the Risks list).
@@ -232,7 +318,7 @@ The header shows a summary and opens or closes the box. The contents depend on t
 | Block | Summary | Sections |
 |---|---|---|
 | Function, trigger, decision, external, result | **Reads N · Writes N** (and **Responses N** when there are some) | **Reads**, **Writes**, **Responses** |
-| State | **Read by N · Written by N**, and what the state holds | **Written by**, **Read by**: each lists the blocks, and clicking one opens its level and selects it |
+| State | **Read by N · Written by N**, and what the state holds | **Written by**, **Read by**: each lists the blocks, and clicking one fits its view and selects it |
 | Group | **Comes in N · Goes out N** | **Comes in**, **Goes out**: only the data that crosses the group's edge, then **+N more inside · double-click to open** |
 
 A block with no data has no Data box.
@@ -253,8 +339,9 @@ top bar switch between them.
   the change removes is drawn faded, so you can still see where wires used to attach.
 - **Before** is the diagram without the new items and with the old values of the modified ones.
 
-Only the After view can be edited. The structure tree and the legend show the change marks in
-the After view only. A diagram in Understand mode has no Before/After buttons. They appear once
+Only the After view can be edited. The Layers tree shows the change marks in the After view
+only. The views can differ between the two: a group that is new in the design has a frame in
+After and none in Before. A diagram in Understand mode has no Before/After buttons. They appear once
 an edit turns the draft into a Design diagram (see [Changing a diagram](#changing-a-diagram)).
 
 The marks (`change`, `changeNote`, `before`) are described on [the blocks page](blocks.md).
@@ -264,8 +351,8 @@ The marks (`change`, `changeNote`, `before`) are described on [the blocks page](
 Click **Risks** in the top bar to list the risks of the diagram, open ones first. Each entry has
 a title, a severity and status, the detail, and a **Resolution** when it is resolved.
 
-**Click a risk** to go to the level where it applies and highlight the blocks and wires it
-points at. Clicking an empty part of the canvas does not close the list; use the **x**.
+**Click a risk** to move the camera to the view where it applies and highlight the blocks and
+wires it points at. Clicking an empty part of the canvas does not close the list; use the **x**.
 
 ### Linked diagrams
 
@@ -274,7 +361,7 @@ A large subject can be split into one diagram per system, linked with `see`. A b
 
 - **Double-click** the block, or use the **Open … ↗** button in its panel, to open the diagram
   that explains it, at the right block.
-- The **Diagrams** list in the structure panel shows every diagram in the folder.
+- **Pages** in the left bar lists every diagram in the folder.
 
 `validate` warns about `see` links that point at files or blocks that don't exist (see the
 [CLI page](cli.md)).
@@ -411,23 +498,58 @@ reference in a prompt such as "What happens in these two blocks when the app id 
 
 ### Arranging by hand
 
-The automatic layout is a good start, but you can tidy a level.
+The automatic layout is a good start, but you can tidy a view, and move the frames on the page.
 
-- **Drag** a block to move it. Drag an open group (a dashed frame) by its label. The frame grows
+- **Drag** a block to move it. Drag an inline group (a dashed frame) by its label. The frame grows
   to keep its children.
 - A block you drag alone snaps level with the other end of a wire when it comes close, so wires
   can be made straight.
 - Select several blocks and drag them together. They don't snap.
-- Positions are saved when you drop, per level, in `<name>.layout.json`.
-- Positions are saved, and applied, only when the **Detail** dial is on the file's own level.
-  At a lower level the blocks and their sizes are different, so the layout is automatic. You can
-  still drag blocks there, and the arrangement lasts until you reload.
-- **Auto layout** (top bar) drops the saved positions of the level you are on and lays it out
-  again. It appears only when that level has saved positions and the dial is on the file's own
-  level.
+- **Drag a frame by its name** to move the whole view on the page. A frame dropped on another
+  moves clear of it, so frames never overlap.
+- Positions and frame places are saved when you drop, in `<name>.layout.json` (see
+  [The layout file](#the-layout-file)).
+- They are saved, and applied, only when the **Detail** dial is on the file's own level. At a
+  lower level the views, the blocks and their sizes are different, so the layout is automatic.
+  You can still drag there, and the arrangement lasts until you reload.
+- **Auto layout** (top bar) undoes an arrangement. On a view, it drops the saved positions of
+  that view and lays it out again. With the whole page fitted (**Shift+1**), it drops the places
+  of the frames and places them all again. It appears only when there is something to drop and
+  the dial is on the file's own level.
 
 Blocks the layout file doesn't know yet (the agent added them) are placed next to their
-neighbors, where they cover nothing.
+neighbors, where they cover nothing. A frame you placed by hand keeps its place when the diagram
+reloads; the other frames flow around it.
+
+#### The layout file
+
+`<name>.layout.json` is written by the viewer only. Version `0.2` has two parts:
+
+```json
+{
+  "version": "0.2",
+  "levels": {
+    "": { "start": { "x": 24, "y": 88 } },
+    "checkout": { "pay": { "x": 310, "y": 40 } },
+    "type:Retry": { "call": { "x": 180, "y": 24 } }
+  },
+  "frames": {
+    "": { "x": 0, "y": 0 },
+    "checkout": { "x": 0, "y": 640 }
+  }
+}
+```
+
+- **`levels`**: the positions of blocks inside each view, relative to the view's frame.
+- **`frames`**: the place of each view's frame on the page.
+
+Both are keyed by view: `""` is the top level, a group's view is its path (`outer/inner`), the
+view of a reusable block is `type:<TypeName>`, and a group view inside a reusable block is
+`type:<TypeName>/<group-id>`. A version `0.1` file (from before the canvas, with `levels` only)
+is still read: its entries for groups keep working, an entry for a reusable block becomes that
+block type's view (the first instance in the file wins), and an entry for a level that is no
+longer a view is ignored and dropped on the next save. The file is deleted when nothing is left
+in it.
 
 ### What lands in which file
 
@@ -437,7 +559,7 @@ without `.logic.json`.
 | File | Written by | When | Notes |
 |---|---|---|---|
 | `<name>.logic.json` | The agent, and the viewer on **Save** | You save, or the agent changes the diagram | The diagram. Save rewrites the whole file with 2-space indentation. |
-| `<name>.layout.json` | The viewer | You drop a block, or click **Auto layout** | Block positions, per level. Optional. Commit it with the diagram if you want others to see your arrangement. It is deleted when no level has saved positions. |
+| `<name>.layout.json` | The viewer | You drop a block or a frame, or click **Auto layout** | Block positions per view and frame places on the page (see [The layout file](#the-layout-file)). Optional. Commit it with the diagram if you want others to see your arrangement. It is deleted when nothing is left in it. |
 | `<name>.draft.json` | The viewer | Right after each edit | Your unsaved edits, plus the text of the diagram when you started. Deleted by **Save** and **Discard**. It is a working file, not something to commit. |
 | `<name>.review.json` | The viewer | On **Save**, only if the diagram changed on disk while you edited | The other version, for the agent to review. The viewer never deletes it. |
 
@@ -449,28 +571,35 @@ the folder.
 
 | Action | Result |
 |---|---|
-| Click a block | Opens its panel. |
-| Double-click a group or reusable block | Goes inside it. |
+| Click a block | Selects it and opens its panel. Pans only if it is partly off screen; never zooms. |
+| Click a frame name | Selects the frame. |
+| Double-click a closed box or a reusable block | Fits its view. |
+| Double-click the label of an inline group | Fits its dashed frame. |
+| Double-click a frame name | Fits that view. |
 | Double-click a block with a link (**↗**) | Opens the linked diagram. |
 | Double-click an unexplored group | Opens its panel. |
-| Click a flag | Shows the other end of the wire. |
+| Click a flag | Highlights the other end of the wire, and pans only if it is off screen. |
+| Double-click a flag or a boundary pin | Fits both ends of the wire. |
 | Click a wire | Opens its panel. |
 | Hover a wire | Shows its type and ends. |
 | Click the canvas background | Closes the panel (not the Risks list) and clears the highlight. |
-| **Esc** | Clears the selection, then closes the panel, then goes up one level. With the **Detail** popover open, it closes only the popover. |
+| **Esc** | Clears the selection, then closes the panel, then fits the parent view, then the whole page. With the Risks list open, it skips the panel step. With the **Detail** popover or the **?** popover open, it closes only the popover. |
+| **Shift+1** | Fits the whole page. |
+| **Shift+2** | Fits the current view. |
 | Click **Story**, **Flow** or **Full** | Shows the diagram at that detail, or, above the file's own level, opens the popover with the request for the agent. |
 | Shift-click, Cmd-click or Ctrl-click a block | Adds it to the selection. |
 | Shift-drag on the background | Selects the blocks in the box. |
-| **Cmd+A** / **Ctrl+A** | Selects every block in the level. |
+| **Cmd+A** / **Ctrl+A** | Selects every block in the current view. |
 | Drag a block | Moves it. Alone, it snaps level with a wire's other end. |
-| Drag a frame by its label | Moves the group and its children. |
+| Drag an inline group by its label | Moves the group and its children. |
+| Drag a frame by its name | Moves the view on the page. |
 | Drag the background | Pans. |
-| Mouse wheel, or the **+** and **-** buttons | Zooms. The third button fits the view. |
+| Mouse wheel, or the **+** and **-** buttons | Zooms. The third button fits the whole page. Far out, the page becomes a map (see [Two zoom stages](#two-zoom-stages)). |
 | Pencil, then **Enter** | Commits a one-line edit. |
 | **Cmd+Enter** / **Ctrl+Enter** | Commits a multi-line edit (description or note). |
 | **Esc** while editing a field | Cancels that edit. |
 
-Keyboard shortcuts are ignored while you type in a field. Double-click doesn't zoom.
+Keyboard shortcuts are ignored while you type in a field.
 
 ## The viewer without a server
 

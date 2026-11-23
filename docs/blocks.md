@@ -320,9 +320,10 @@ Its children are the nodes with `"parent": "signup"`. An unexplored group:
 }
 ```
 
-In the viewer, an explored group is a dashed frame around its children when everything fits on
-screen (up to 25 blocks per level). If it would not fit, it is a closed box with the hint
-`double-click ⤢` and you open it by double-clicking. An unexplored group is a hatched, dashed box
+In the viewer, an explored group is a dashed frame around its children when everything fits
+(up to 25 blocks per view). If it would not fit, it is a closed box with the hint
+`double-click ⤢`, and its contents get a view of their own: a frame on the canvas that a
+double-click on the box zooms to. An unexplored group is a hatched, dashed box
 marked `unexplored`. See [Groups and unexplored groups](#groups-and-unexplored-groups) for the
 rules.
 
@@ -346,7 +347,8 @@ as many times as needed. An instance takes its ports, description, logic and cod
 ```
 
 In the viewer, an instance is a block with a `◆` icon, labeled Reusable block in the side panel.
-If its type has a `body`, it shows `double-click ⤢` and opens to the inside. The side panel lists
+If its type has a `body`, it shows `double-click ⤢`, and the body has a view of its own on the
+canvas (one per block type, however many instances use it) that a double-click zooms to. The side panel lists
 every other instance of the same type. See
 [Reusable blocks](#reusable-blocks-blocktypes).
 
@@ -483,8 +485,8 @@ Rules:
 
 ## Groups and unexplored groups
 
-A group is a way to give a diagram layers. Double-clicking a group opens it, and Esc goes back
-up.
+A group is a way to give a diagram layers. A closed group has a view of its own, drawn as a
+frame on the canvas: double-clicking the group zooms to it, and Esc steps back out.
 
 An explored group has children (blocks that point to it with `parent`) and no ports of its own.
 Wires connect the children directly to whatever they talk to, even outside the group.
@@ -536,7 +538,7 @@ keys are the type names. An `instance` node uses a type with `of`.
 | `changeNote` | string | No | One line on what changes. |
 | `before` | object | No | `label`, `desc`, `inputs`, `outputs` and `code` as they were. |
 
-The `body` is what you see when you double-click an instance. It is its own scope: ids inside it
+The `body` is the view a double-click on an instance zooms to. It is its own scope: ids inside it
 are separate from the file's ids, and it has its own wires. Its ports are `pin` nodes, one per
 `inputs` and `outputs` entry of the type. The body can hold any kind of block, but a block type must not contain
 itself, directly or through another type (error `body-cycle`).
@@ -596,9 +598,9 @@ The first form opens the other diagram. The second opens it on one block, which 
 file's root level. The file name has no folder part, and it must end in `.logic.json`.
 
 In the viewer, a block with a `see` link shows a `↗` badge. The side panel has an Open button.
-Double-clicking a block that cannot be opened inside the current diagram follows the link. A group
-or an instance opens inside the current diagram on double-click, so use the panel button for
-those.
+Double-clicking a block that has no view inside the current diagram follows the link. On a
+closed group or an instance with a body, a double-click zooms to its view in the current diagram,
+so use the panel button for those.
 
 `validate` checks the links against the files next to it and gives warnings: `link-missing-file`,
 `link-missing-node` and `link-self` (a link to its own file). A pin cannot have `see`.

@@ -379,7 +379,7 @@ diagram, and their names come from the diagram's file name. For `auth-gate.logic
 
 | File | Written when | What it holds |
 |---|---|---|
-| `auth-gate.layout.json` | You drag blocks or use **Auto layout** | Block positions. The diagram has no coordinates. Commit it with the diagram if you want the same arrangement for everyone. Clearing the layout deletes the file. |
+| `auth-gate.layout.json` | You drag blocks or frames, or use **Auto layout** | Block positions per view and the places of the frames on the page (version `0.2`; see [the layout file](viewer.md#the-layout-file)). The diagram has no coordinates. Commit it with the diagram if you want the same arrangement for everyone. Clearing the layout deletes the file. |
 | `auth-gate.draft.json` | You edit in the viewer | Your unsaved edits, plus a copy of the diagram as it was when editing started. Deleted on **Save**. |
 | `auth-gate.review.json` | You **Save**, and the diagram had changed on disk since you started editing | The version that was on disk. Your version still wins in `auth-gate.logic.json`. The review file is kept so the agent can compare the two. |
 

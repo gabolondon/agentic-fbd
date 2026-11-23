@@ -83,7 +83,8 @@ the viewer's top bar to a lower level. Clicking a level above the file's shows t
 with a **Copy for agent** button. See [Detail levels](blocks.md#detail-levels).
 
 The top level is a short story: a few triggers, one group per system or stage, and the final
-results. Each block is a real piece of code (a handler, a function, a store, an endpoint) and
+results. The viewer shows every layer of the diagram on one canvas, each in a frame with its name
+above it; double-click a closed group to zoom to its frame, and press **Esc** to step back out. Each block is a real piece of code (a handler, a function, a store, an endpoint) and
 points at it. Click a block to read what it does and the code it maps to, and, above `story`
 detail, how it works step by step. The viewer is described in [viewer.md](viewer.md). The kinds of blocks and how they
 connect are in [blocks.md](blocks.md).
@@ -140,7 +141,8 @@ sub-areas Claude left alone to keep the level readable. Two ways to open one:
 
 Claude reads only the code of that group, adds its children, rewires the connections that ended
 on the group to the real blocks inside, and removes the "unexplored" mark. The viewer updates.
-Then double-click the group to go inside it. **Esc** goes back up.
+A large group gets a frame of its own on the canvas; double-click the group to zoom to it, and
+press **Esc** to step back out. A small one is drawn inline, around its children.
 
 Groups you have not asked about stay closed. You get the understanding you ask for, one layer
 at a time.
@@ -197,7 +199,7 @@ Diagrams are living documentation. Commit them with the code they describe:
 
 - `logic/<subject-id>.logic.json`: always.
 - `logic/<subject-id>.layout.json`, if it exists: commit it with the diagram. It holds the block
-  positions you set by dragging in the viewer. Only the viewer writes it.
+  positions and frame places you set by dragging in the viewer. Only the viewer writes it.
 - `<subject-id>.draft.json` and `<subject-id>.review.json`: do not commit. The viewer writes
   these while you edit. Add `*.draft.json` and `*.review.json` to your `.gitignore`.
 

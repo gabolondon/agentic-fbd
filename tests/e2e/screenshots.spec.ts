@@ -1,10 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { copyFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
-// Remakes the two screenshots in docs/images. Skipped unless SHOTS=1:
+// Remakes the three screenshots in docs/images. Skipped unless SHOTS=1:
 //   npm run build && SHOTS=1 npx playwright test tests/e2e/screenshots.spec.ts
 
 const root = resolve(import.meta.dirname, '../..');
@@ -15,10 +15,10 @@ const images = join(root, 'docs/images');
 test.skip(process.env.SHOTS !== '1', 'set SHOTS=1 to remake the docs screenshots');
 test.use({ viewport: { width: 1400, height: 820 } });
 
-/** Copies both examples to one temp folder, so Pages lists the two of them, and opens one. */
-async function open(name: string): Promise<{ url: string; child: ChildProcess }> {
+/** Copies diagrams to one temp folder, so Pages lists all of them, and opens one (by default the two examples). */
+async function open(name: string, sources: string[] = ['auth-gate.logic.json', 'other-free-text.logic.json'].map((f) => join(examples, f))): Promise<{ url: string; child: ChildProcess }> {
   const dir = mkdtempSync(join(tmpdir(), 'lb-shots-'));
-  for (const file of ['auth-gate.logic.json', 'other-free-text.logic.json']) copyFileSync(join(examples, file), join(dir, file));
+  for (const source of sources) copyFileSync(source, join(dir, basename(source)));
   const child = spawn(process.execPath, [cli, 'open', name, '--no-open'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
   const url = await new Promise<string>((done, fail) => {
     let out = '';
@@ -77,6 +77,28 @@ test('viewer-design.png: the Other option design with Save answer and its Data b
     await settle(page);
     await page.mouse.move(0, 819);
     await page.screenshot({ path: join(images, 'viewer-design.png') });
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test('viewer-map.png: the landing page at Story, the whole page fitted and seen as a map', async ({ page }) => {
+  const opened = await open('landing-page.logic.json', ['landing-page.logic.json', 'phase-2d-2e.logic.json'].map((f) => join(root, 'logic', f)));
+  try {
+    await page.goto(`${opened.url}#/?detail=story`);
+    await expect(page.locator('.react-flow__node-view')).toHaveCount(7);
+    await settle(page);
+    await page.keyboard.press('Shift+Digit1');
+    await settle(page);
+    // Fitting may still be readable on this screen: zoom out until the page turns into a map.
+    const scale = () => page.locator('.react-flow__viewport').evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a);
+    for (let i = 0; i < 10 && (await scale()) >= 0.35; i++) {
+      await page.locator('.react-flow__controls-zoomout').click();
+      await settle(page);
+    }
+    await expect(page.locator('.lb-canvas')).toHaveClass(/\blb-map\b/);
+    await page.mouse.move(0, 819);
+    await page.screenshot({ path: join(images, 'viewer-map.png') });
   } finally {
     opened.child.kill();
   }
