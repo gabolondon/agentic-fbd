@@ -48,6 +48,8 @@ interface Props {
   activeRisk: string | null;
   /** Opens the level that shows a block and selects it. */
   onSelect: (scope: string, id: string) => void;
+  /** Moves the camera to the other end of a boundary pin's wire and highlights it. */
+  onShowEnd: (pin: ViewNode) => void;
   /** Applies an edit to the draft; returns why it was refused, or null. */
   edit: (e: Edit) => string | null;
   /** The diagram when editing started, while there is a draft. */
@@ -260,7 +262,7 @@ function CopyReference({ doc, filePath, target }: { doc: LogicDoc; filePath: str
   );
 }
 
-function NodePanel({ node, doc, filePath, mode, detail, showChanges, onNavigate, onOpenLink, onSelect, edit, original }: Props & { node: ViewNode }) {
+function NodePanel({ node, doc, filePath, mode, detail, showChanges, onNavigate, onOpenLink, onSelect, onShowEnd, edit, original }: Props & { node: ViewNode }) {
   if (!node.ref) {
     return (
       <>
@@ -269,6 +271,9 @@ function NodePanel({ node, doc, filePath, mode, detail, showChanges, onNavigate,
         <p>
           Connection to <code>{node.outsideRef}</code>, which is outside this level.
         </p>
+        <button className="lb-link" onClick={() => onShowEnd(node)}>
+          Show the other end
+        </button>
       </>
     );
   }

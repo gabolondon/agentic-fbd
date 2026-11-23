@@ -20,6 +20,7 @@ import {
   LAYOUT_VERSION,
   layoutFileName,
   normalizeLayout,
+  refKey,
   viewForPath,
   type Detail,
   type Edit,
@@ -29,6 +30,7 @@ import {
   type Risk,
   type SavedPosition,
   type ViewModel,
+  type ViewNode,
   type ViewPath,
 } from '@agentic-fbd/core';
 import type { Box, Point } from './layout/elk.ts';
@@ -49,7 +51,7 @@ import {
   type PageFlowNode,
 } from './layout/page.ts';
 import { readHash, writeHash, type Location } from './state/hash.ts';
-import { frameUnder, PAGE_FIT, VIEW_FIT } from './state/camera.ts';
+import { frameUnder, PAGE_FIT, panToShow, VIEW_FIT } from './state/camera.ts';
 import { findNode, riskTarget, type TreeItem } from './state/lookup.ts';
 import { NavPanel } from './components/NavPanel.tsx';
 import { useDocument, type DocHandle } from './state/useDocument.ts';
@@ -119,15 +121,26 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
   const cacheRef = useRef<ViewLayoutCache | null>(null);
   cacheRef.current ??= new ViewLayoutCache();
   const canvasRef = useRef<HTMLDivElement>(null);
+  /** Type view key → the view the reader double-clicked its instance in (where Esc goes back to). */
+  const cameFrom = useRef(new Map<string, string>());
+  /** The current view of the last page the camera was set up for: kept across a dial change. */
+  const lastView = useRef<string | null>(null);
   const [arranged, setArranged] = useState(0);
   // Edits: the request for the agent after a save, shown for a while in the edit bar.
   const [saved, setSaved] = useState<Saved | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const { fitView, getViewport } = useReactFlow<PageFlowNode, PageFlowEdge>();
+  const { fitView, getViewport, setViewport, getNodesBounds, getInternalNode } = useReactFlow<PageFlowNode, PageFlowEdge>();
   const updateNodeInternals = useUpdateNodeInternals();
 
+  /** Whether the side panel is open, and when it last opened (it narrows the canvas as it slides in). */
+  const panelOpenRef = useRef(false);
+  const panelOpenedAt = useRef(0);
+  /** A pan waiting for the side panel to slide in; a camera fit cancels it. */
+  const pendingPan = useRef<ReturnType<typeof setTimeout> | null>(null);
   const setTarget = useCallback((t: CameraTarget) => {
+    if (pendingPan.current !== null) clearTimeout(pendingPan.current);
+    pendingPan.current = null;
     targetRef.current = t;
     setTargetState(t);
   }, []);
@@ -138,6 +151,7 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
     if (!doc || startedFor.current === state.file) return;
     const first = startedFor.current === null;
     startedFor.current = state.file;
+    cameFrom.current.clear();
     const link = pendingLink.current;
     pendingLink.current = null;
     // Another diagram starts at its own level: the dial choice is cleared.
@@ -218,7 +232,85 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
   }, [frames, target, center]);
   const currentRef = useRef(currentView);
   currentRef.current = currentView;
+  // A new page (dial, Before/After) is rendered before the camera is set up for it: until then the
+  // view to keep is the one of the page before.
+  if (flow && lastFit.current === flow.key) lastView.current = currentView;
   const currentPv = page?.views.find((v) => v.key === currentView);
+
+  /** Where Esc and ↑ Parent go from view `key`: where its instance was entered, else its back view. */
+  const backOf = useCallback(
+    (key: string): string | null => {
+      const back = cameFrom.current.get(key) ?? page?.views.find((v) => v.key === key)?.back ?? null;
+      return back !== null && flowRef.current?.frames.has(back) ? back : null;
+    },
+    [page],
+  );
+
+  /**
+   * Fits the camera on some nodes (both ends of a wire): no readable-zoom limit, no target. When the
+   * side panel is still sliding in (the first click of a double-click opened it), the fit waits.
+   */
+  const fitNodes = useCallback(
+    (ids: string[]) => {
+      setTarget(null);
+      const fit = (): void => {
+        pendingPan.current = null;
+        void fitView({ nodes: ids.map((id) => ({ id })), padding: 0.3, duration: 250, maxZoom: VIEW_FIT.maxZoom, minZoom: PAGE_FIT.minZoom });
+      };
+      const sliding = PANEL_SLIDE_MS - (Date.now() - panelOpenedAt.current);
+      if (sliding > 0) pendingPan.current = setTimeout(fit, sliding);
+      else fit();
+    },
+    [fitView, setTarget],
+  );
+
+  /** The part of a node that must be on screen: a frame's name, or the whole block. */
+  const visibleBounds = useCallback(
+    (id: string): Box | null => {
+      const n = getInternalNode(id);
+      if (!n) return null;
+      const { x, y } = n.internals.positionAbsolute;
+      const width = n.measured.width ?? n.width ?? 0;
+      const height = n.measured.height ?? n.height ?? 0;
+      if (n.type === 'view') return { x, y: y - NAME_STRIP, width: Math.min(width, NAME_WIDTH), height: NAME_STRIP };
+      if (n.type === 'frame') return { x, y, width: Math.min(width, NAME_WIDTH), height: NAME_STRIP };
+      return { x, y, width, height };
+    },
+    [getInternalNode],
+  );
+
+  /**
+   * Pans just enough to show nodes that are partly off screen; the zoom never changes (spec §5.3).
+   * When the click also opens the side panel, the canvas narrows first, so the pan waits for it.
+   */
+  const showOnScreen = useCallback(
+    (ids: string[], opensPanel = false) => {
+      const run = (): void => {
+        const el = canvasRef.current;
+        const boxes = ids.map(visibleBounds).filter((b): b is Box => b !== null);
+        if (!el || !boxes.length) return;
+        const bounds = boxes.length === 1 ? boxes[0]! : getNodesBounds(ids);
+        const next = panToShow(getViewport(), { width: el.clientWidth, height: el.clientHeight }, bounds);
+        if (!next) return;
+        setTarget(null);
+        void setViewport(next, { duration: 250 });
+      };
+      if (pendingPan.current !== null) clearTimeout(pendingPan.current);
+      pendingPan.current = null;
+      if (opensPanel && !panelOpenRef.current) {
+        pendingPan.current = setTimeout(() => {
+          pendingPan.current = null;
+          run();
+        }, PANEL_SLIDE_MS);
+      } else run();
+    },
+    [visibleBounds, getNodesBounds, getViewport, setViewport, setTarget],
+  );
+
+  /** Selects one node on the canvas (and nothing else). */
+  const selectOnly = useCallback((id: string) => {
+    setFlow((f) => f && { ...f, nodes: f.nodes.map((n) => (!!n.selected === (n.id === id) ? n : { ...n, selected: n.id === id })) });
+  }, []);
 
   const openNodePanel = useCallback((n: LogicFlowNode) => {
     const v = n.data.view;
@@ -251,7 +343,7 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
     const request = openRequest.current;
     openRequest.current = null;
     const previous = targetRef.current;
-    const kept = currentRef.current;
+    const kept = lastView.current;
     requestAnimationFrame(() => {
       const fitDefault = (): void => {
         const focus = initialPath(doc);
@@ -385,14 +477,16 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
     [page, doc, fitAt],
   );
 
-  // Interim (until the camera actions of the next step): the back view, then the whole page.
-  const backPv = target?.type === 'page' || !currentPv || currentPv.back === null ? undefined : page?.views.find((v) => v.key === currentPv.back);
-  const goBack = useCallback(() => {
-    if (targetRef.current?.type === 'page') return;
-    const back = page?.views.find((v) => v.key === currentRef.current)?.back ?? null;
-    if (back !== null && flowRef.current?.frames.has(back)) fitViewKey(back);
+  /** ↑ Parent: the view Esc goes back to from the current one (none while the page is fitted). */
+  const parentKey = target?.type === 'page' || currentView === null ? null : backOf(currentView);
+  const parentPv = parentKey === null ? undefined : page?.views.find((v) => v.key === parentKey);
+  /** One step out: the current view's parent view, else the whole page. */
+  const goUp = useCallback(() => {
+    const key = currentRef.current;
+    const back = key === null ? null : backOf(key);
+    if (back !== null) fitViewKey(back);
     else fitPage();
-  }, [page, fitViewKey, fitPage]);
+  }, [backOf, fitViewKey, fitPage]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -403,15 +497,26 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
         selectAll(true);
         return;
       }
+      // Shift+1 fits the whole page, Shift+2 the current view (by key position, any layout).
+      if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.code === 'Digit1' || e.code === 'Digit2')) {
+        e.preventDefault();
+        const key = currentRef.current;
+        if (e.code === 'Digit1') fitPage();
+        else if (key !== null) fitViewKey(key);
+        return;
+      }
       if (e.key !== 'Escape') return;
-      // Esc steps back one thing at a time: the selection, the panel, the back view, the page.
+      // React Flow would select a focused block on Esc; here Esc only steps back.
+      if (e.target instanceof Element && e.target.closest('.react-flow__node')) e.stopPropagation();
+      // Esc steps back one thing at a time: the selection, the panel, the parent view, the page.
       if (flowRef.current?.nodes.some((n) => n.selected)) selectAll(false);
       else if (panel && panel.type !== 'risks') setPanel(null);
-      else goBack();
+      else if (targetRef.current?.type !== 'page') goUp();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [panel, goBack, selectAll]);
+    // Capture: runs before React Flow's own key handling on a focused block.
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [panel, goUp, selectAll, fitPage, fitViewKey]);
 
   /** Double-click: a closed box or reusable block fits its view, an inline group its frame. */
   const enter = useCallback(
@@ -430,34 +535,93 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
       if (!v.enterable || !v.ref || !pv) return;
       // The last path element is a group root (same scope) or an instance (whose body we are in).
       const base = pv.view.rootGroup !== undefined ? pv.view.path.slice(0, -1) : pv.view.path;
+      const at = viewForPath(page, doc, [...base, v.ref.id]);
+      // A reusable block's view is shared by its instances: Esc goes back to this one.
+      if (v.kind === 'instance' && at.view.startsWith('type:')) cameFrom.current.set(at.view, n.data.viewKey);
+      selectAll(false);
       setPanel(null);
       setHighlight(new Set());
-      navigate([...base, v.ref.id]);
+      setTip(null);
+      fitAt(at);
     },
-    [page, doc, navigate, openLink, openNodePanel],
+    [page, doc, fitAt, openLink, openNodePanel, selectAll],
   );
 
+  /** The other end of a boundary pin's wire, in its own frame: both ends fitted, that end highlighted. */
+  const showOtherEnd = useCallback(
+    (pin: LogicFlowNode) => {
+      const f = flowRef.current;
+      const v = pin.data.view;
+      // A block type's own ports (ref set) have no other end to go to.
+      if (!doc || !f || v.ref || !v.outsideRef) return;
+      const scope = f.page.views.find((p) => p.key === pin.data.viewKey)?.view.scope ?? '';
+      const found = findOnPage(f.page, doc, scope, v.outsideRef.split('.')[0]!);
+      if (!found) return;
+      const other = canvasId(found.view, found.node);
+      setActiveRisk(null);
+      setHighlight(new Set([nodeKey(other)]));
+      fitNodes([pin.id, other]);
+    },
+    [doc, fitNodes],
+  );
+
+  // A click selects and never zooms; it pans only to show what is partly off screen (spec §5.3).
   const onNodeClick: NodeMouseHandler<PageFlowNode> = useCallback(
     (_e, n) => {
-      if (isViewNode(n)) return;
+      setTip(null);
+      if (isViewNode(n)) {
+        // A frame name: the frame is selected (React Flow did it); no block panel stays open.
+        setPanel((p) => (p?.type === 'risks' ? p : null));
+        showOnScreen([n.id]);
+        return;
+      }
       const v = n.data.view;
       if (v.connector) {
-        // A flag points at the other end of its wire: show it.
+        // A flag points at the other end of its wire: highlight it, and pan if it is off screen.
         setPanel(null);
         setActiveRisk(null);
-        setHighlight(new Set(v.connector.peers));
-        const ids = [v.id, ...v.connector.peers].map((id) => ({ id: canvasId(n.data.viewKey, id) }));
-        void fitView({ nodes: ids, padding: 0.3, maxZoom: 1.1, duration: 250 });
+        const peers = v.connector.peers.map((id) => canvasId(n.data.viewKey, id));
+        setHighlight(new Set(peers.map(nodeKey)));
+        showOnScreen(peers);
         return;
       }
       openNodePanel(n);
+      showOnScreen([n.id], true);
     },
-    [fitView, openNodePanel],
+    [openNodePanel, showOnScreen],
   );
 
-  const onNodeDoubleClick: NodeMouseHandler<PageFlowNode> = useCallback((_e, n) => {
-    if (!isViewNode(n)) enter(n);
-  }, [enter]);
+  // A double-click fits: a view, an inline frame, both ends of a wire, or enters a block.
+  const onNodeDoubleClick: NodeMouseHandler<PageFlowNode> = useCallback(
+    (_e, n) => {
+      setTip(null);
+      if (isViewNode(n)) {
+        selectAll(false);
+        fitViewKey(n.data.pageView.key);
+        return;
+      }
+      const v = n.data.view;
+      if (v.connector) fitNodes([n.id, ...v.connector.peers.map((id) => canvasId(n.data.viewKey, id))]);
+      else if (v.type === 'pin' && !v.ref) showOtherEnd(n);
+      else if (v.type === 'frame') {
+        selectAll(false);
+        setPanel(null);
+        fitViewKey(n.data.viewKey, v.id);
+      } else enter(n);
+    },
+    [enter, fitNodes, fitViewKey, selectAll, showOtherEnd],
+  );
+
+  /** "Show the other end" in a boundary pin's panel. */
+  const onShowEnd = useCallback(
+    (pin: ViewNode) => {
+      const nodes = flowRef.current?.nodes ?? [];
+      const isPin = (n: PageFlowNode): n is LogicFlowNode => !isViewNode(n) && n.data.view.id === pin.id;
+      const node = nodes.find((n) => n.id === panelId && isPin(n)) ?? nodes.find((n) => isPin(n) && n.data.viewKey === currentRef.current) ?? nodes.find(isPin);
+      if (node && !isViewNode(node)) showOtherEnd(node);
+    },
+    [panelId, showOtherEnd],
+  );
 
   const onEdgeEnter: EdgeMouseHandler<PageFlowEdge> = useCallback((e, edge) => {
     if (isTyped(edge)) setTip({ edge: edge.data.view, x: e.clientX, y: e.clientY });
@@ -507,20 +671,32 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
 
   const [navOpen, setNavOpen] = useState(true);
 
-  // Interim structure tree: a click fits the view of the row and selects its block.
+  // The structure tree (until the Layers tree replaces it): a click selects the row's frame or
+  // block and pans only if it is off screen; the zoom never changes.
   const onTreeOpen = useCallback(
     (item: TreeItem) => {
       setHighlight(new Set());
       setActiveRisk(null);
-      if (item.isLevel) setPanel(null);
-      navigate(item.path);
-      if (item.select && page && doc && flowRef.current) {
-        const found = findOnPage(page, doc, item.select.scope, item.select.id);
-        const node = found && flowRef.current.nodes.find((n) => n.id === canvasId(found.view, found.node));
-        if (node && !isViewNode(node) && node.data.view.ref?.id === item.select.id) openNodePanel(node);
+      setTip(null);
+      const f = flowRef.current;
+      if (!page || !doc || !f) return;
+      if (item.isLevel) {
+        const at = viewForPath(page, doc, item.path);
+        const id = at.inline ? canvasId(at.view, at.inline) : frameId(at.view);
+        setPanel((p) => (p?.type === 'risks' ? p : null));
+        selectOnly(id);
+        showOnScreen([id]);
+        return;
       }
+      if (!item.select) return;
+      const found = findOnPage(page, doc, item.select.scope, item.select.id);
+      const node = found && f.nodes.find((n) => n.id === canvasId(found.view, found.node));
+      if (!node || isViewNode(node)) return;
+      selectOnly(node.id);
+      openNodePanel(node);
+      showOnScreen([node.id], true);
     },
-    [navigate, page, doc, openNodePanel],
+    [page, doc, openNodePanel, selectOnly, showOnScreen],
   );
 
   /** Shows a block from the side panel: fits its view and selects it. */
@@ -529,7 +705,7 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
   const panelNode = panel && (panel.type === 'node' || panel.type === 'unexplored') ? panel.node : null;
   const selectedId = panelNode ? panelId : null;
   const selectedKey = panelNode?.ref ? `${panelNode.ref.scope}/${panelNode.ref.id}` : null;
-  const selectedWire = panel?.type === 'wire' ? panel.edge.wireIds[0] : null;
+  const selectedWire = panel?.type === 'wire' ? refKey(panel.scope, panel.edge.wireIds[0]!) : null;
   const hoveredEdge = tip ? tip.edge.id : null;
 
   const nodes = useMemo<PageFlowNode[]>(
@@ -539,17 +715,21 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
           const current = n.data.pageView.key === currentView;
           return current === n.data.current ? n : { ...n, data: { ...n.data, current } };
         }
-        const v = n.data.view;
-        return { ...n, data: { ...n.data, showChanges, selected: n.id === selectedId, highlighted: highlight.has(v.ref?.id ?? v.id) } };
+        const ref = n.data.view.ref;
+        const highlighted = highlight.has(nodeKey(n.id)) || (!!ref && highlight.has(refKey(ref.scope, ref.id)));
+        return { ...n, data: { ...n.data, showChanges, selected: n.id === selectedId, highlighted } };
       }),
     [flow?.nodes, showChanges, selectedId, highlight, currentView],
   );
+  /** Each view's scope ('' or a block type), for the ref keys of its wires. */
+  const scopes = useMemo(() => new Map((page?.views ?? []).map((v) => [v.key, v.view.scope])), [page]);
   const edges = useMemo<PageFlowEdge[]>(
     () =>
       (flow?.edges ?? []).map((e) => {
         if (!isTyped(e)) return e;
         const d = e.data;
         const off = d.viewKey !== undefined ? flow?.offsets.get(d.viewKey) : undefined;
+        const scope = (d.viewKey !== undefined ? scopes.get(d.viewKey) : undefined) ?? '';
         return {
           ...e,
           data: {
@@ -557,11 +737,11 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
             route: off && d.route ? d.route.map((p) => ({ x: p.x + off.x, y: p.y + off.y })) : d.route,
             showChanges,
             hovered: e.id === hoveredEdge,
-            highlighted: d.view.wireIds.some((w) => highlight.has(w) || w === selectedWire),
+            highlighted: d.view.wireIds.some((w) => highlight.has(refKey(scope, w)) || refKey(scope, w) === selectedWire),
           },
         };
       }),
-    [flow?.edges, flow?.offsets, showChanges, hoveredEdge, highlight, selectedWire],
+    [flow?.edges, flow?.offsets, showChanges, hoveredEdge, highlight, selectedWire, scopes],
   );
 
   const { edit: applyDocEdit, save: saveDraft, discard } = state;
@@ -607,6 +787,8 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
     const v = live && !isViewNode(live) ? live.data.view : undefined;
     return v && v !== panel.node && v.ref?.id === panel.node.ref?.id ? { ...panel, node: v } : panel;
   }, [panel, panelId, flow?.nodes, selectedRefs]);
+  if (shownPanel !== null && !panelOpenRef.current) panelOpenedAt.current = Date.now();
+  panelOpenRef.current = shownPanel !== null;
 
   const openRisks = (doc?.risks ?? []).filter((r) => r.status === 'open').length;
   const errors = state.issues.filter((i) => i.level === 'error');
@@ -633,9 +815,9 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
           </button>
         )}
         <div className="lb-level">
-          {backPv && currentPv && (
-            <button className="lb-up" onClick={goBack} title="Back (Esc)">
-              ↑ {backPv.label}
+          {parentPv && (
+            <button className="lb-up" onClick={goUp} title={`Fit the parent view: ${parentPv.label} (Esc)`}>
+              ↑ {parentPv.label}
             </button>
           )}
           <strong>{doc ? (target?.type === 'page' ? doc.subject.title : (currentPv?.label ?? doc.subject.title)) : 'agentic-fbd'}</strong>
@@ -767,6 +949,7 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
             onRisk={onRisk}
             activeRisk={activeRisk}
             onSelect={selectNode}
+            onShowEnd={onShowEnd}
             edit={edit}
             original={state.draft?.original ?? null}
           />
@@ -779,6 +962,17 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
 }
 
 // ---- The page on the canvas -----------------------------------------------------------------
+
+/** How far above a frame its name reaches, and how much of the name a pan keeps on screen. */
+const NAME_STRIP = 28;
+const NAME_WIDTH = 320;
+/** The side panel's slide-in (styles.css `.lb-panel` transition), plus a frame. */
+const PANEL_SLIDE_MS = 200;
+
+/** A highlight entry for one canvas node (a peer flag, a pin's other end); risks use ref keys. */
+function nodeKey(canvas: string): string {
+  return `node:${canvas}`;
+}
 
 function isViewNode(n: PageFlowNode): n is ViewFlowNode {
   return n.type === 'view';

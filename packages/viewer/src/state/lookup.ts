@@ -126,7 +126,7 @@ function containerPath(doc: LogicDoc, prefix: ViewPath, parent: string | undefin
 
 export interface RiskTarget {
   path: ViewPath;
-  /** Ids to highlight in that view: nodes, wires and instances. */
+  /** What to highlight, as ref keys (`refKey(scope, id)`): nodes, wires and instances. */
   highlight: Set<string>;
 }
 
@@ -138,7 +138,8 @@ export function riskTarget(doc: LogicDoc, risk: Risk): RiskTarget {
     const slash = ref.indexOf('/');
     if (slash >= 0) {
       const typeName = ref.slice(0, slash);
-      highlight.add(ref.slice(slash + 1));
+      // Already a ref key: a node or wire of the block type's body.
+      highlight.add(ref);
       const host = doc.nodes.find((n) => n.kind === 'instance' && n.of === typeName);
       if (host && !path) path = [host.id];
       continue;

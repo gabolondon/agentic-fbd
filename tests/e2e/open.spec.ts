@@ -701,7 +701,7 @@ test('lowering the dial closes the panel of a block that leaves the screen', asy
     await level(page, 'Story').click();
     await expect(cookie).toHaveCount(0);
     await expect(page.locator('.lb-panel-open')).toHaveCount(0);
-    await expect(rendered(page).filter({ hasText: 'Authentication' })).toBeVisible();
+    await expect(page.locator('.react-flow__node-box').filter({ hasText: 'Authentication' })).toBeVisible();
     expect(errors).toEqual([]);
   } finally {
     opened.child.kill();
@@ -812,6 +812,246 @@ test('Story and Flow hide the types', async ({ page }) => {
     await expect(panel.getByRole('heading', { name: 'How it works' })).toHaveCount(0);
     await expect(panel.locator('.lb-data')).toHaveCount(0);
     await expect(panel.locator('.lb-port-row')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+// ---- Moving around is moving the camera (design spec §5.3) ----------------------------------
+
+/** The zoom of the canvas, from the viewport's transform. */
+async function scale(page: Page): Promise<number> {
+  const transform = await page.locator('.react-flow__viewport').evaluate((el) => (el as HTMLElement).style.transform);
+  return Number(/scale\(([^)]+)\)/.exec(transform)?.[1] ?? NaN);
+}
+
+const transformOf = (page: Page) => page.locator('.react-flow__viewport').evaluate((el) => (el as HTMLElement).style.transform);
+const node = (page: Page, id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
+const PHASE = join(root, 'logic/phase-2d-2e.logic.json');
+
+test('double-click goes into a view and Esc comes back out', async ({ page }) => {
+  const opened = await open(PHASE);
+  const errors = trackErrors(page);
+  try {
+    await page.goto(`${opened.url}#/`);
+    await expect(node(page, 'g-edit')).toBeVisible();
+    await settle(page);
+    await node(page, 'g-edit').dblclick();
+    await expect(page).toHaveURL(/#\/g-edit$/);
+    await settle(page);
+    const frame = (await node(page, '/g-edit').boundingBox())!;
+    const canvas = (await page.locator('.lb-canvas').boundingBox())!;
+    expect(Math.max(frame.width / canvas.width, frame.height / canvas.height)).toBeGreaterThan(0.6);
+
+    await page.keyboard.press('Escape');
+    await expect(page).toHaveURL(/#\/\.$/);
+    await settle(page);
+    await page.keyboard.press('Escape');
+    await expect(page).toHaveURL(/#\/$/);
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test('a click never changes the zoom', async ({ page }) => {
+  // No repo diagram marks a wire `draw: "label"`: one wire of the copy gets it, so there is a flag.
+  const doc = JSON.parse(readFileSync(PHASE, 'utf8'));
+  doc.wires.find((w: { id: string }) => w.id === 'w-rblock').draw = 'label';
+  const opened = await open(null, JSON.stringify(doc));
+  const errors = trackErrors(page);
+  const keeps = async (click: () => Promise<void>): Promise<void> => {
+    await settle(page);
+    const before = await scale(page);
+    await click();
+    await settle(page);
+    expect(await scale(page)).toBe(before);
+  };
+  try {
+    await page.goto(`${opened.url}#/`);
+    await expect(node(page, 'g-edit')).toBeVisible();
+    await settle(page);
+    await expect(page.locator('.react-flow__node-connector').first()).toBeVisible();
+    await keeps(() => pick(page, 's-screen'));
+    await expect(page.locator('.lb-panel h3')).toHaveText(/^Doc on screen/);
+    await keeps(() => node(page, '/g-server').locator('.lb-view-name').click());
+    await keeps(() => page.locator('.react-flow__node-connector').first().click());
+    await keeps(() => node(page, 'g-edit/pin:in:t-edit.edit').click());
+    await expect(page.locator('.lb-panel .lb-kind')).toHaveText('Boundary');
+    await keeps(() => page.locator('.lb-tree-item').filter({ hasText: 'Diagram file' }).first().click());
+    await keeps(() => page.locator('.lb-tree-item').filter({ hasText: 'Draft server' }).first().click());
+
+    // Inside a view, zoomed in: the same.
+    await node(page, 'g-edit').dblclick();
+    await expect(page).toHaveURL(/#\/g-edit$/);
+    await keeps(() => node(page, 'g-edit/pin:in:t-edit.edit').click());
+    await keeps(() => page.locator('.lb-tree-item').filter({ hasText: 'Diagram file' }).first().click());
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test('Shift+1 fits the page and Shift+2 the current view', async ({ page }) => {
+  const opened = await open(PHASE);
+  const errors = trackErrors(page);
+  try {
+    await page.goto(`${opened.url}#/g-edit`);
+    await expect(node(page, '/g-edit')).toBeVisible();
+    await settle(page);
+    const fitted = await transformOf(page);
+    const zoom = await scale(page);
+
+    // The reader zooms in at the middle of the canvas: still in g-edit, no longer fitted.
+    const canvas = (await page.locator('.lb-canvas').boundingBox())!;
+    await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2);
+    await page.mouse.wheel(0, -300);
+    await settle(page);
+    expect(await transformOf(page)).not.toBe(fitted);
+    await page.keyboard.press('Shift+Digit2');
+    await settle(page);
+    expect(await transformOf(page)).toBe(fitted);
+    await expect(page).toHaveURL(/#\/g-edit$/);
+
+    await page.keyboard.press('Shift+Digit1');
+    await expect(page).toHaveURL(/#\/$/);
+    await settle(page);
+    expect(await scale(page)).toBeLessThan(zoom);
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test('double-click on a boundary pin shows the other end in its frame', async ({ page }) => {
+  const opened = await open(PHASE);
+  const errors = trackErrors(page);
+  const pin = node(page, 'g-edit/pin:in:t-edit.edit');
+  try {
+    await page.goto(`${opened.url}#/g-edit`);
+    await expect(pin).toBeVisible();
+    await settle(page);
+    const zoom = await scale(page);
+    await pin.dblclick();
+    await expect(node(page, 't-edit').locator('> .lb-highlighted')).toBeVisible();
+    // Both ends are on screen: the camera moved out to show them (once the side panel is in).
+    await expect.poll(() => scale(page)).toBeLessThan(zoom);
+    await settle(page);
+    await expect(pin).toBeInViewport();
+    await expect(node(page, 't-edit')).toBeInViewport();
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test('the boundary panel shows the other end', async ({ page }) => {
+  const opened = await open(PHASE);
+  const errors = trackErrors(page);
+  const pin = node(page, 'g-edit/pin:out:v-put.doc');
+  try {
+    await page.goto(`${opened.url}#/g-edit`);
+    await expect(pin).toBeVisible();
+    await settle(page);
+    await pin.click();
+    await expect(page.locator('.lb-panel .lb-kind')).toHaveText('Boundary');
+    await page.getByRole('button', { name: 'Show the other end' }).click();
+    await expect(node(page, 'g-server/v-put').locator('> .lb-highlighted')).toBeVisible();
+    await settle(page);
+    await expect(node(page, 'g-server/v-put')).toBeInViewport();
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test('Esc from a reusable block goes back to where it was entered', async ({ page }) => {
+  // A second instance at the top level: the type's default way back is the view of its first
+  // instance (Vaccinations); entered from the top level, Esc goes back to the top level.
+  const doc = JSON.parse(readFileSync(join(examples, 'other-free-text.logic.json'), 'utf8'));
+  doc.nodes.push({ id: 'other-top', kind: 'instance', of: 'OtherOption', label: 'Other: free answer' });
+  const opened = await open(null, JSON.stringify(doc));
+  const errors = trackErrors(page);
+  const typeFrame = node(page, '/type:OtherOption');
+  try {
+    await page.goto(`${opened.url}#/?detail=story`);
+    await expect(node(page, 'other-top')).toBeVisible();
+    await settle(page);
+    await node(page, 'other-top').dblclick();
+    await expect(typeFrame.locator('> .lb-view-current')).toBeVisible();
+    await settle(page);
+    await page.keyboard.press('Escape');
+    await expect(page).toHaveURL(/#\/\.\?detail=story$/);
+
+    // Entered from Vaccinations, it goes back there.
+    await settle(page);
+    await page.keyboard.press('Shift+Digit1');
+    await settle(page);
+    await node(page, 'vaccines/other-vaccines').dblclick();
+    await expect(typeFrame.locator('> .lb-view-current')).toBeVisible();
+    await settle(page);
+    await page.keyboard.press('Escape');
+    await expect(page).toHaveURL(/#\/(wizard\/)?vaccines\?detail=story$/);
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test('changing the dial keeps the view when it still exists', async ({ page }) => {
+  const opened = await open(join(root, 'logic/landing-page.logic.json'));
+  const errors = trackErrors(page);
+  try {
+    await page.goto(`${opened.url}#/controls`);
+    await expect(node(page, '/controls')).toBeVisible();
+    await settle(page);
+    await level(page, 'Story').click();
+    await expect(page).toHaveURL(/detail=story/);
+    await settle(page);
+    await expect(page).toHaveURL(/controls\?detail=story$/);
+
+    // Hero video is a view only at Story.
+    await page.keyboard.press('Shift+Digit1');
+    await settle(page);
+    await node(page, 'hero').dblclick();
+    await expect(page).toHaveURL(/#\/hero\?detail=story$/);
+    await settle(page);
+    await pick(page, 'hero/pick-layout');
+    await expect(page.locator('.lb-panel-open')).toHaveCount(1);
+    await level(page, 'Full').click();
+    await expect(page).toHaveURL(/#\/(\?detail=full)?$/);
+    await expect(page.locator('.lb-panel-open')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test('live reload keeps the camera where it was', async ({ page }) => {
+  const opened = await open(PHASE);
+  const errors = trackErrors(page);
+  try {
+    await page.goto(`${opened.url}#/g-edit`);
+    await expect(node(page, '/g-edit')).toBeVisible();
+    await settle(page);
+    const before = await transformOf(page);
+
+    const doc = JSON.parse(readFileSync(opened.file, 'utf8'));
+    doc.nodes.find((n: { id: string }) => n.id === 'e-bar').label = 'Edit bar, renamed';
+    writeFileSync(opened.file, JSON.stringify(doc, null, 2));
+    await expect(node(page, 'g-edit/e-bar')).toContainText('Edit bar, renamed');
+    await settle(page);
+    expect(await transformOf(page)).toBe(before);
+
+    // The view on screen goes away (its blocks move up to the top level): the camera stays.
+    delete doc.subject.focus;
+    for (const n of doc.nodes as { parent?: string }[]) if (n.parent === 'g-edit') delete n.parent;
+    doc.nodes = doc.nodes.filter((n: { id: string }) => n.id !== 'g-edit');
+    writeFileSync(opened.file, JSON.stringify(doc, null, 2));
+    await expect(node(page, '/g-edit')).toHaveCount(0);
+    await settle(page);
+    expect(await transformOf(page)).toBe(before);
     expect(errors).toEqual([]);
   } finally {
     opened.child.kill();
