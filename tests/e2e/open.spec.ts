@@ -924,6 +924,35 @@ test('Shift+1 fits the page and Shift+2 the current view', async ({ page }) => {
   }
 });
 
+test('the fit button of the zoom controls fits the page like Fit page', async ({ page }) => {
+  const opened = await open(PHASE);
+  const errors = trackErrors(page);
+  try {
+    await page.goto(`${opened.url}#/g-edit`);
+    await expect(node(page, '/g-edit')).toBeVisible();
+    await settle(page);
+    const viewFit = await transformOf(page);
+
+    // The fit button makes the whole page the target, as Fit page (Shift+1) does.
+    await page.locator('.react-flow__controls-fitview').click();
+    await expect(page).toHaveURL(/#\/$/);
+    await settle(page);
+    const pageFit = await transformOf(page);
+    expect(pageFit).not.toBe(viewFit);
+
+    // And it lands where Shift+1 lands.
+    await page.keyboard.press('Shift+Digit2');
+    await settle(page);
+    await page.keyboard.press('Shift+Digit1');
+    await expect(page).toHaveURL(/#\/$/);
+    await settle(page);
+    expect(await transformOf(page)).toBe(pageFit);
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
 test('double-click on a boundary pin shows the other end in its frame', async ({ page }) => {
   const opened = await open(PHASE);
   const errors = trackErrors(page);
@@ -1084,6 +1113,10 @@ test('zoomed far out the page is a map with readable frame names', async ({ page
     await expect(page.locator('.lb-port-label').first()).toBeHidden();
     await expect(page.locator('.react-flow__node-block .lb-label').first()).toBeHidden();
     await expect(name).toBeVisible();
+    // The top-level frame's name is shown whole, not cut with an ellipsis.
+    const topLabel = page.locator('.react-flow__node-view .lb-view-top .lb-view-label');
+    await expect(topLabel).toBeVisible();
+    expect(await topLabel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 
     // The frame name keeps its size on screen while the map zooms.
     const first = { zoom: await scale(page), height: await nameHeight() };

@@ -973,7 +973,8 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
               onPaneClick={onPaneClick}
             >
               <Background gap={18} size={1.2} />
-              <Controls showInteractive={false} />
+              {/* The fit button does what Fit page does: it also makes the whole page the camera target. */}
+              <Controls showInteractive={false} fitViewOptions={PAGE_FIT} onFitView={fitPage} />
             </ReactFlow>
           ) : (
             <div className="lb-empty">{state.loaded ? 'No diagram to show yet.' : 'Loading…'}</div>

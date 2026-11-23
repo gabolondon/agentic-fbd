@@ -56,6 +56,17 @@ test('viewer-understand.png: the access gate with the Authorization group select
     await layerRow(page, 'Authorization').click();
     await expect(page.getByText('Request for the agent')).toBeVisible();
     await settle(page);
+    // The side panel covers the right of the canvas: zoom out about the frame's left edge until
+    // the whole frame sits beside the panel.
+    const frame = page.locator('.react-flow__node-view').first();
+    const panelLeft = (await page.locator('.lb-panel-open').boundingBox())!.x;
+    for (let i = 0; i < 20; i++) {
+      const box = (await frame.boundingBox())!;
+      if (box.x + box.width <= panelLeft - 24) break;
+      await page.mouse.move(Math.max(box.x, 300), box.y + box.height / 2);
+      await page.mouse.wheel(0, 40);
+      await settle(page);
+    }
     await page.mouse.move(0, 819);
     await page.screenshot({ path: join(images, 'viewer-understand.png') });
   } finally {

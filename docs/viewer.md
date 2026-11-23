@@ -36,7 +36,8 @@ The screen has four parts:
   the diagram on screen (**Layers**).
 - **Top bar**: the view you are on, plus the controls that apply to the whole diagram.
 - **Canvas** in the middle: every view of the diagram, each in a frame. Zoom with the mouse wheel
-  or the zoom buttons in the bottom left corner. Drag the background to pan.
+  or the zoom buttons in the bottom left corner: zoom in, zoom out, and a third that fits the whole
+  page, the same as **Fit page** in the top bar. Drag the background to pan.
 - **Side panel** on the right: opens when you click a block or wire, or the **Risks** button.
 
 ## Reading a diagram

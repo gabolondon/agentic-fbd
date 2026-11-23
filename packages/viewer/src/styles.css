@@ -241,14 +241,39 @@ code {
 }
 
 .lb-tree-toggle {
-  width: 16px;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
   flex-shrink: 0;
   border: 0;
+  border-radius: var(--radius-small);
   background: none;
   padding: 0;
-  color: var(--muted);
-  font-size: 10px;
+  color: var(--ink-soft);
+  font-size: 0;
   cursor: pointer;
+}
+
+/* The arrow is drawn, not typed: the ▸ and ▾ glyphs of most fonts read as dots at this size.
+   It points right when closed and down when open. */
+button.lb-tree-toggle::before {
+  content: '';
+  width: 0;
+  height: 0;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  border-left: 7px solid currentColor;
+  transition: transform 0.12s;
+}
+
+button.lb-tree-toggle[aria-expanded='true']::before {
+  transform: rotate(90deg);
+}
+
+button.lb-tree-toggle:hover {
+  background: var(--cream-deep);
+  color: var(--ink);
 }
 
 .lb-tree-item {
@@ -1492,6 +1517,11 @@ background: var(--ink);
   transform-origin: left bottom;
   font-size: 14px;
   padding-bottom: 4px;
+}
+/* The top-level frame sits alone in its row (its children are in the row below), so its name,
+   often longer than its frame is wide, may run on to a generous width on screen. */
+.lb-map .lb-view-top .lb-view-name {
+  max-width: max(calc((100% + 64px) * var(--lb-zoom, 1)), 480px);
 }
 
 @media (max-width: 720px) {
