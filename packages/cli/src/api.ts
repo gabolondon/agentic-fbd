@@ -237,11 +237,11 @@ export async function listDiagrams(dir: string, opened: string): Promise<FileEnt
   return entries.sort((a, b) => Number(b.opened) - Number(a.opened) || a.title.localeCompare(b.title));
 }
 
-/** Writes the layout from a request body, atomically; an empty layout removes the file. */
+/** Writes the layout from a request body, atomically; a layout with no levels and no frames removes the file. */
 async function saveLayout(req: IncomingMessage, target: string): Promise<void> {
   const layout = parseLayout(await readJsonBody(req, MAX_LAYOUT_BYTES));
   if (!layout) throw new Error('not a layout');
-  if (Object.keys(layout.levels).length === 0) {
+  if (Object.keys(layout.levels).length === 0 && Object.keys(layout.frames).length === 0) {
     await unlink(target).catch(() => undefined);
     return;
   }

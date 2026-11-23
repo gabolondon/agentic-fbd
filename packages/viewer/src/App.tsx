@@ -227,7 +227,7 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
     if (!atFileLevel) return;
     const levels = { ...(layoutRef.current?.levels ?? {}) };
     levels[f.level] = { ...levels[f.level], ...snapshot(boxes, f.nodes.map((n) => n.id)) };
-    saveLayout({ version: LAYOUT_VERSION, levels });
+    saveLayout({ version: LAYOUT_VERSION, levels, frames: layoutRef.current?.frames ?? {} });
   }, [saveLayout, atFileLevel]);
 
   const level = view ? levelKey(view.path) : '';
@@ -235,7 +235,7 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
   const resetLayout = useCallback(() => {
     const levels = { ...(layoutRef.current?.levels ?? {}) };
     delete levels[level];
-    saveLayout({ version: LAYOUT_VERSION, levels });
+    saveLayout({ version: LAYOUT_VERSION, levels, frames: layoutRef.current?.frames ?? {} });
     setArranged((n) => n + 1);
   }, [level, saveLayout]);
 

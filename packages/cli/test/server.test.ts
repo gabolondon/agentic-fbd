@@ -161,11 +161,18 @@ describe('startServer — layout', () => {
     expect(res.status).toBe(200);
     expect(readFileSync(join(dir, 'gate.layout.json'), 'utf8')).toContain('"proxy": { "x": 121, "y": 40 }');
     const payload = (await (await fetch(`${running.url}api/doc`)).json()) as { layout: unknown };
-    expect(payload.layout).toEqual({ version: '0.1', levels: { '': { proxy: { x: 121, y: 40 } } } });
+    expect(payload.layout).toEqual({ version: '0.2', levels: { '': { proxy: { x: 121, y: 40 } } }, frames: {} });
   });
 
   it('removes the file when no level is arranged any more', async () => {
     expect((await put({ version: '0.1', levels: {} })).status).toBe(200);
+    expect(existsSync(join(dir, 'gate.layout.json'))).toBe(false);
+  });
+
+  it('keeps the file while a frame is placed, even with no level arranged', async () => {
+    expect((await put({ version: '0.2', levels: {}, frames: { '': { x: 0, y: 0 } } })).status).toBe(200);
+    expect(readFileSync(join(dir, 'gate.layout.json'), 'utf8')).toContain('"frames": {\n    "": { "x": 0, "y": 0 }\n  }');
+    expect((await put({ version: '0.2', levels: {}, frames: {} })).status).toBe(200);
     expect(existsSync(join(dir, 'gate.layout.json'))).toBe(false);
   });
 

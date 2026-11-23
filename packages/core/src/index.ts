@@ -13,6 +13,7 @@ export * from './model.ts';
 export * from './viewModel/index.ts';
 export * from './viewModel/page.ts';
 export * from './layoutFile.ts';
+export { normalizeLayout } from './layoutKeys.ts';
 export * from './draftFile.ts';
 export { effectiveScope, type EffNode, type EffScope, type EffWire } from './viewModel/effective.ts';
 export * from './data/dataBox.ts';
