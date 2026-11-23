@@ -15,7 +15,7 @@ const images = join(root, 'docs/images');
 test.skip(process.env.SHOTS !== '1', 'set SHOTS=1 to remake the docs screenshots');
 test.use({ viewport: { width: 1400, height: 820 } });
 
-/** Copies both examples to one temp folder, so the Diagrams list shows the two of them, and opens one. */
+/** Copies both examples to one temp folder, so Pages lists the two of them, and opens one. */
 async function open(name: string): Promise<{ url: string; child: ChildProcess }> {
   const dir = mkdtempSync(join(tmpdir(), 'lb-shots-'));
   for (const file of ['auth-gate.logic.json', 'other-free-text.logic.json']) copyFileSync(join(examples, file), join(dir, file));
@@ -44,7 +44,8 @@ async function settle(page: Page): Promise<void> {
   }
 }
 
-const treeItem = (page: Page, label: string) => page.locator('.lb-tree-item').filter({ hasText: label }).first();
+/** A row of the Layers tree in the left bar. */
+const layerRow = (page: Page, label: string) => page.locator('.lb-layer .lb-tree-item').filter({ hasText: label }).first();
 
 test('viewer-understand.png: the access gate with the Authorization group selected', async ({ page }) => {
   const opened = await open('auth-gate.logic.json');
@@ -52,7 +53,7 @@ test('viewer-understand.png: the access gate with the Authorization group select
     await page.goto(`${opened.url}#/`);
     await expect(page.locator('.react-flow__node').filter({ hasText: 'Forward or deny' })).toBeVisible();
     await settle(page);
-    await treeItem(page, 'Authorization').click();
+    await layerRow(page, 'Authorization').click();
     await expect(page.getByText('Request for the agent')).toBeVisible();
     await settle(page);
     await page.mouse.move(0, 819);
@@ -68,7 +69,7 @@ test('viewer-design.png: the Other option design with Save answer and its Data b
     await page.goto(`${opened.url}#/`);
     await expect(page.locator('.react-flow__node').filter({ hasText: 'Save answer' })).toBeVisible();
     await settle(page);
-    await treeItem(page, 'Save answer').click();
+    await layerRow(page, 'Save answer').click();
     const panel = page.locator('.lb-data');
     await panel.locator('.lb-data-head').click();
     await panel.locator('.lb-data-section-head').filter({ hasText: 'Writes' }).click();

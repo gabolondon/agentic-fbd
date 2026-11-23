@@ -126,3 +126,24 @@ test('risks and change marks reach the rows, and a view row holds the risks insi
   const gate = allRows(buildLayers(buildPage(authGate, 'after')));
   expect(gate.find((r) => r.key === 'authz')).toMatchObject({ unexplored: true, risk: true, children: [] });
 });
+
+test('the rows mirror the group hierarchy, with blocks under the view or group that draws them', () => {
+  // The cases the old Structure tree covered, on the same design example.
+  const full = buildLayers(buildPage(otherFreeText, 'after', { detail: 'full' }));
+  const top = full[0]!;
+  expect(top.children.map((r) => r.label)).toEqual(['Wizard', 'Save answer', 'answers (store)', 'Review', 'POST /questionnaire', 'Answer saved']);
+  expect(child(top, 'wizard')!.children.map((r) => r.label)).toEqual(['Step: Vaccinations', 'Step: Known conditions']);
+  // A leaf names its view and the node it selects; a block type body node keeps its scope.
+  const rows = allRows(full);
+  expect(rows.find((r) => r.label === 'Click option')).toMatchObject({ viewKey: '', node: 't-select', ref: { scope: '', id: 't-select' }, children: [] });
+  expect(rows.find((r) => r.label === 'Has text?')).toMatchObject({ viewKey: 'type:OtherOption', ref: { scope: 'OtherOption', id: 'dec' } });
+  // The instance that uses the block type is a block row; the type's view is its own row.
+  expect(rows.find((r) => r.label === 'Other: add vaccine')).toMatchObject({ kind: 'instance', node: 'other-vaccines' });
+  expect(full[1]).toMatchObject({ kind: 'view', viewKey: 'type:OtherOption' });
+  // Unexplored groups, change marks and risks.
+  expect(rows.find((r) => r.label === 'Step: Known conditions')).toMatchObject({ unexplored: true, children: [] });
+  expect(rows.find((r) => r.label === "Type in 'Other'")!.mark).toBe('new');
+  expect(rows.find((r) => r.label === 'Review')).toMatchObject({ mark: 'modified', risk: true });
+  // Pins are not rows.
+  expect(rows.find((r) => r.label === 'selected')).toBeUndefined();
+});

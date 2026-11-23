@@ -226,7 +226,7 @@ test('lists the diagrams in the folder and follows a link to another one', async
   const errors = trackErrors(page);
   try {
     await page.goto(opened.url);
-    await expect(page.locator('.lb-file')).toHaveCount(2);
+    await expect(page.locator('.lb-page')).toHaveCount(2);
     await rendered(page).filter({ hasText: 'Identity provider' }).first().click();
     await page.getByRole('button', { name: /Open identity\.logic\.json › issue/ }).click();
     await expect(rendered(page).filter({ hasText: 'User signs in' })).toBeVisible();
@@ -1103,6 +1103,123 @@ test('zoomed far out the page is a map with readable frame names', async ({ page
     expect(await scale(page)).toBeGreaterThanOrEqual(0.5);
     await expect(canvas).not.toHaveClass(/\blb-map\b/);
     await expect(page.locator('.react-flow__node-block .lb-label').first()).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+// ---- The left bar, the top bar and the ? button (design spec §5.5, §5.6) ----------------------
+
+test('Pages lists the diagram also when it is alone', async ({ page }) => {
+  const opened = await open(join(examples, 'auth-gate.logic.json'));
+  const errors = trackErrors(page);
+  const pages = page.locator('.lb-page');
+  try {
+    await page.goto(opened.url);
+    await expect(pages).toHaveCount(1);
+    await expect(pages.first()).toHaveAttribute('aria-current', 'page');
+    await expect(pages.first()).toContainText('Access gate: how a request is authorized');
+    // The header holds the page title and the mode chip.
+    await expect(page.locator('.lb-left-head h2')).toHaveText('Access gate: how a request is authorized');
+    await expect(page.locator('.lb-left-head .lb-mode-chip')).toHaveText('Understand');
+
+    // The left bar hides and comes back.
+    await page.getByRole('button', { name: 'Hide layers' }).click();
+    await expect(pages).toHaveCount(0);
+    await page.getByRole('button', { name: 'Show layers' }).click();
+    await expect(pages).toHaveCount(1);
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test('Layers matches the frames on the canvas', async ({ page }) => {
+  const opened = await open(PHASE);
+  const errors = trackErrors(page);
+  const viewRows = page.locator('.lb-layer-view .lb-tree-label');
+  const frames = page.locator('.react-flow__node-view');
+  try {
+    await page.goto(`${opened.url}#/`);
+    await expect(viewRows).toHaveText(['Phase 2d + 2e: Data box and edits in the viewer', 'Editing (phase 2e)', 'Draft server']);
+    await expect(frames).toHaveCount(3);
+
+    await page.getByRole('button', { name: 'Before' }).click();
+    await expect(viewRows).toHaveText(['Phase 2d + 2e: Data box and edits in the viewer']);
+    await expect(frames).toHaveCount(1);
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test('a click in Layers selects and pans, a double-click zooms', async ({ page }) => {
+  const opened = await open(PHASE);
+  const errors = trackErrors(page);
+  const row = (label: string) => page.locator('.lb-layer').filter({ has: page.locator('.lb-tree-label', { hasText: label }) }).first();
+  try {
+    await page.goto(`${opened.url}#/`);
+    await expect(node(page, '/g-server')).toBeVisible();
+    await settle(page);
+    const zoom = await scale(page);
+
+    // A block row: its panel opens and its row is marked; the zoom stays.
+    await row('Diagram file').locator('.lb-tree-item').click();
+    await expect(page.locator('.lb-panel h3')).toHaveText(/^Diagram file/);
+    await expect(row('Diagram file')).toHaveClass(/\blb-layer-selected\b/);
+    await settle(page);
+    expect(await scale(page)).toBe(zoom);
+
+    // A view row: its frame is selected, the zoom stays.
+    await row('Draft server').locator('.lb-tree-item').click();
+    await expect(node(page, '/g-server')).toHaveClass(/\bselected\b/);
+    await settle(page);
+    expect(await scale(page)).toBe(zoom);
+
+    // A double-click on a view row fits that view: Shift+2 (fit the current view) changes nothing.
+    await row('Draft server').locator('.lb-tree-item').dblclick();
+    await expect(page).toHaveURL(/#\/g-server$/);
+    await settle(page);
+    const fitted = await transformOf(page);
+    expect(await scale(page)).not.toBe(zoom);
+    await expect(row('Draft server')).toHaveClass(/\blb-layer-current\b/);
+    await page.keyboard.press('Shift+Digit2');
+    await settle(page);
+    expect(await transformOf(page)).toBe(fitted);
+
+    // The Fit page button fits the whole page.
+    await page.getByRole('button', { name: 'Fit page' }).click();
+    await expect(page).toHaveURL(/#\/$/);
+    expect(errors).toEqual([]);
+  } finally {
+    opened.child.kill();
+  }
+});
+
+test('the ? button shows the legend and the shortcuts', async ({ page }) => {
+  const opened = await open(PHASE);
+  const errors = trackErrors(page);
+  const help = page.getByRole('dialog', { name: 'Legend and shortcuts' });
+  const button = page.getByRole('button', { name: 'Legend and shortcuts' });
+  try {
+    await page.goto(`${opened.url}#/g-edit`);
+    await expect(node(page, '/g-edit')).toBeVisible();
+    await settle(page);
+    await button.click();
+    await expect(help).toBeVisible();
+    for (const text of ['Function', 'Decision', 'new', 'type mismatch', 'Esc', 'Shift+1', 'Shift+2', 'Shift-drag']) await expect(help).toContainText(text);
+
+    // Esc closes the popover and does nothing else (the view stays).
+    await page.keyboard.press('Escape');
+    await expect(help).toBeHidden();
+    await expect(page).toHaveURL(/#\/g-edit$/);
+
+    // A click outside closes it too.
+    await button.click();
+    await expect(help).toBeVisible();
+    await page.locator('.lb-left-head').click();
+    await expect(help).toBeHidden();
     expect(errors).toEqual([]);
   } finally {
     opened.child.kill();

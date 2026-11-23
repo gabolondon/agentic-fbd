@@ -53,8 +53,10 @@ import {
 import { readHash, writeHash, type Location } from './state/hash.ts';
 import { frameUnder, PAGE_FIT, panToShow, VIEW_FIT } from './state/camera.ts';
 import { useZoomStage, useZoomVariable } from './state/zoomStage.ts';
-import { findNode, riskTarget, type TreeItem } from './state/lookup.ts';
-import { NavPanel } from './components/NavPanel.tsx';
+import { findNode, riskTarget } from './state/lookup.ts';
+import { buildLayers, type LayerRow } from './state/layers.ts';
+import { LeftBar } from './components/LeftBar.tsx';
+import { HelpButton } from './components/HelpButton.tsx';
 import { useDocument, type DocHandle } from './state/useDocument.ts';
 import { nodeTypes, type LogicFlowNode, type ViewFlowNode } from './components/nodes.tsx';
 import { edgeTypes, type LogicFlowEdge } from './components/TypedEdge.tsx';
@@ -134,7 +136,7 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
   const [saved, setSaved] = useState<Saved | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const { fitView, getViewport, setViewport, getNodesBounds, getInternalNode } = useReactFlow<PageFlowNode, PageFlowEdge>();
+  const { fitView, getViewport, setViewport, setCenter: centerCamera, getNodesBounds, getInternalNode } = useReactFlow<PageFlowNode, PageFlowEdge>();
   const updateNodeInternals = useUpdateNodeInternals();
 
   /** Whether the side panel is open, and when it last opened (it narrows the canvas as it slides in). */
@@ -510,6 +512,8 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
         return;
       }
       if (e.key !== 'Escape') return;
+      // An open popover (the dial's request, the legend) takes Esc for itself.
+      if (document.querySelector('.lb-popover')) return;
       // React Flow would select a focused block on Esc; here Esc only steps back.
       if (e.target instanceof Element && e.target.closest('.react-flow__node')) e.stopPropagation();
       // Esc steps back one thing at a time: the selection, the panel, the parent view, the page.
@@ -675,32 +679,75 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
 
   const [navOpen, setNavOpen] = useState(true);
 
-  // The structure tree (until the Layers tree replaces it): a click selects the row's frame or
-  // block and pans only if it is off screen; the zoom never changes.
-  const onTreeOpen = useCallback(
-    (item: TreeItem) => {
+  /** The Layers tree, from the same page as the frames on the canvas. */
+  const rows = useMemo<LayerRow[]>(() => (flow ? buildLayers(flow.page) : []), [flow?.page]);
+
+  /**
+   * Centers the camera on a node at the current zoom (zoom 1 from the Map stage). When the side
+   * panel is still sliding in (the first click of a double-click opened it), the move waits.
+   */
+  const centerOn = useCallback(
+    (id: string) => {
+      const n = getInternalNode(id);
+      if (!n) return;
+      const { x, y } = n.internals.positionAbsolute;
+      const cx = x + (n.measured.width ?? n.width ?? 0) / 2;
+      const cy = y + (n.measured.height ?? n.height ?? 0) / 2;
+      setTarget(null);
+      const run = (): void => {
+        pendingPan.current = null;
+        void centerCamera(cx, cy, { zoom: zoomStage === 'map' ? 1 : getViewport().zoom, duration: 250 });
+      };
+      const sliding = PANEL_SLIDE_MS - (Date.now() - panelOpenedAt.current);
+      if (sliding > 0) pendingPan.current = setTimeout(run, sliding);
+      else run();
+    },
+    [getInternalNode, centerCamera, getViewport, zoomStage, setTarget],
+  );
+
+  // A click on a Layers row selects (a block opens its panel) and pans only if what it names is
+  // off screen; the zoom never changes (spec §5.3, §5.5).
+  const onRowClick = useCallback(
+    (row: LayerRow) => {
       setHighlight(new Set());
       setActiveRisk(null);
       setTip(null);
       const f = flowRef.current;
-      if (!page || !doc || !f) return;
-      if (item.isLevel) {
-        const at = viewForPath(page, doc, item.path);
-        const id = at.inline ? canvasId(at.view, at.inline) : frameId(at.view);
+      if (!f) return;
+      if (row.kind === 'view') {
+        const id = frameId(row.viewKey);
         setPanel((p) => (p?.type === 'risks' ? p : null));
         selectOnly(id);
         showOnScreen([id]);
         return;
       }
-      if (!item.select) return;
-      const found = findOnPage(page, doc, item.select.scope, item.select.id);
-      const node = found && f.nodes.find((n) => n.id === canvasId(found.view, found.node));
+      const node = f.nodes.find((n) => n.id === canvasId(row.viewKey, row.node!));
       if (!node || isViewNode(node)) return;
       selectOnly(node.id);
       openNodePanel(node);
       showOnScreen([node.id], true);
     },
-    [page, doc, openNodePanel, selectOnly, showOnScreen],
+    [openNodePanel, selectOnly, showOnScreen],
+  );
+
+  // A double-click fits a view (or an inline group's frame) and centers on a block.
+  const onRowDoubleClick = useCallback(
+    (row: LayerRow) => {
+      setTip(null);
+      if (row.kind === 'view') {
+        selectAll(false);
+        fitViewKey(row.viewKey);
+        return;
+      }
+      const node = flowRef.current?.nodes.find((n) => n.id === canvasId(row.viewKey, row.node!));
+      if (!node || isViewNode(node)) return;
+      if (node.data.view.type === 'frame') {
+        selectAll(false);
+        setPanel((p) => (p?.type === 'risks' ? p : null));
+        fitViewKey(row.viewKey, row.node);
+      } else centerOn(node.id);
+    },
+    [selectAll, fitViewKey, centerOn],
   );
 
   /** Shows a block from the side panel: fits its view and selects it. */
@@ -708,7 +755,11 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
 
   const panelNode = panel && (panel.type === 'node' || panel.type === 'unexplored') ? panel.node : null;
   const selectedId = panelNode ? panelId : null;
-  const selectedKey = panelNode?.ref ? `${panelNode.ref.scope}/${panelNode.ref.id}` : null;
+  /** The row to mark in Layers: the one block or frame selected, else the block whose panel is open. */
+  const selectedRow = useMemo(() => {
+    const picked = (flow?.nodes ?? []).filter((n) => n.selected);
+    return picked.length === 1 ? picked[0]!.id : picked.length ? null : selectedId;
+  }, [flow?.nodes, selectedId]);
   const selectedWire = panel?.type === 'wire' ? refKey(panel.scope, panel.edge.wireIds[0]!) : null;
   const hoveredEdge = tip ? tip.edge.id : null;
 
@@ -798,23 +849,25 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
   const errors = state.issues.filter((i) => i.level === 'error');
 
   return (
-    <div className={`lb-app${navOpen && doc ? ' lb-with-nav' : ''}`}>
+    <div className="lb-app">
       {doc && navOpen && (
-        <NavPanel
+        <LeftBar
           doc={doc}
-          path={currentPv?.path ?? []}
-          selectedKey={selectedKey}
+          rows={rows}
+          currentView={target?.type === 'page' ? null : currentView}
+          selected={selectedRow}
           showChanges={showChanges}
-          onOpen={onTreeOpen}
           files={state.files}
           currentFile={state.file}
           onOpenFile={openLink}
+          onRowClick={onRowClick}
+          onRowDoubleClick={onRowDoubleClick}
         />
       )}
       <div className="lb-main">
       <header className="lb-bar">
         {doc && (
-          <button className="lb-icon-button" onClick={() => setNavOpen((o) => !o)} aria-label={navOpen ? 'Hide structure' : 'Show structure'} title={navOpen ? 'Hide structure' : 'Show structure'}>
+          <button className="lb-icon-button" onClick={() => setNavOpen((o) => !o)} aria-label={navOpen ? 'Hide layers' : 'Show layers'} title={navOpen ? 'Hide layers' : 'Show layers'}>
             ☰
           </button>
         )}
@@ -861,6 +914,14 @@ function Viewer({ state, loc, setLoc }: ViewerProps) {
             Risks <b className={openRisks ? 'lb-count-open' : ''}>{openRisks}</b>
           </button>
         )}
+        {doc && (
+          <button className="lb-icon-button" onClick={fitPage} aria-label="Fit page" title="Fit page (Shift+1)">
+            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" className="lb-fit-icon">
+              <path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" />
+            </svg>
+          </button>
+        )}
+        {doc && <HelpButton design={design} />}
       </header>
 
       {!state.valid && errors.length > 0 && (

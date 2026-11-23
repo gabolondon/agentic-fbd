@@ -94,9 +94,9 @@ code {
   --k-bg: var(--k-external-bg);
 }
 
-/* ---- Structure navigation ------------------------------------------------------------------ */
+/* ---- The left bar: Pages and Layers (spec §5.5) ---------------------------------------------- */
 
-.lb-nav {
+.lb-left {
   width: 280px;
   flex-shrink: 0;
   display: flex;
@@ -107,28 +107,26 @@ code {
   font-size: 13px;
 }
 
-.lb-nav-head {
-  padding: 16px 16px 14px;
+.lb-left-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px 16px 12px;
   border-bottom: 1px solid var(--border);
   background: var(--paper);
 }
 
-.lb-nav-head h2 {
-  margin: 8px 0 4px;
+.lb-left-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
   font-size: 15px;
   line-height: 1.3;
 }
 
-.lb-nav-head p {
-  margin: 0;
-  color: var(--ink-soft);
-  line-height: 1.45;
-}
-
-.lb-nav-scope {
-  margin-top: 8px;
-  color: var(--muted);
-  font-size: 12px;
+.lb-left-head .lb-mode-chip {
+  flex-shrink: 0;
+  margin-top: 1px;
 }
 
 .lb-mode-chip {
@@ -151,7 +149,8 @@ code {
   color: var(--ink);
 }
 
-.lb-nav-section {
+.lb-left-section,
+.lb-help-section {
   padding: 14px 16px 6px;
   color: var(--muted);
   font-size: 11px;
@@ -160,13 +159,13 @@ code {
   letter-spacing: 0.06em;
 }
 
-.lb-files {
+.lb-pages {
   list-style: none;
   margin: 0 0 4px;
   padding: 0 8px;
 }
 
-.lb-file {
+.lb-page {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -180,22 +179,22 @@ code {
   cursor: pointer;
 }
 
-.lb-file:hover {
+.lb-page:hover {
   background: var(--cream-dim);
 }
 
-.lb-file-current {
+.lb-page-current {
   background: var(--cream-deep);
   font-weight: 600;
 }
 
-.lb-file-icon {
+.lb-page-icon {
   color: var(--sel);
   font-size: 11px;
 }
 
 /* Diagram titles are long: up to two lines, then the tooltip has the rest. */
-.lb-file-title {
+.lb-page-title {
   overflow: hidden;
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -232,15 +231,11 @@ code {
   background: var(--cream-dim);
 }
 
-.lb-tree-current {
+.lb-layer-current {
   background: var(--cream-deep);
 }
 
-.lb-tree-current .lb-tree-label {
-  font-weight: 600;
-}
-
-.lb-tree-selected {
+.lb-layer-selected {
   box-shadow: inset 2px 0 0 var(--sel);
   background: var(--sel-bg);
 }
@@ -269,8 +264,9 @@ code {
   text-align: left;
 }
 
-.lb-tree-level > .lb-tree-item .lb-tree-label {
+.lb-layer-view > .lb-tree-item .lb-tree-label {
   color: var(--ink);
+  font-weight: 600;
 }
 
 .lb-tree-label {
@@ -319,10 +315,43 @@ code {
   border: 2px solid var(--mod);
 }
 
-.lb-legend {
-  margin-top: auto;
-  border-top: 1px solid var(--border);
-  padding-bottom: 14px;
+/* A view's frame icon in Layers and in the legend. */
+.lb-layer-frame {
+  background: var(--cream-deep);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* ---- The ? popover: legend and shortcuts ------------------------------------------------------ */
+
+.lb-help {
+  position: relative;
+}
+
+.lb-icon-button.lb-on {
+  background: var(--ink);
+  color: var(--cream);
+}
+
+.lb-fit-icon {
+  display: block;
+  margin: auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.lb-popover.lb-help-popover {
+  width: 340px;
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  padding: 4px 0 14px;
+}
+
+.lb-help-section {
+  padding: 10px 16px 6px;
 }
 
 .lb-legend-grid {
@@ -355,7 +384,40 @@ code {
   gap: 6px;
 }
 
-.lb-legend-hint {
+.lb-shortcuts {
+  margin: 0;
+  padding: 0 16px;
+  font-size: 12px;
+}
+
+.lb-shortcuts div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 2px 0;
+}
+
+.lb-shortcuts dt {
+  width: 92px;
+  flex-shrink: 0;
+}
+
+.lb-shortcuts dd {
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.lb-shortcuts kbd {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--cream-dim);
+  color: var(--ink);
+}
+
+.lb-popover .lb-legend-hint {
   margin: 10px 16px 0;
   font-size: 11.5px;
   line-height: 1.45;
@@ -538,7 +600,7 @@ background: var(--ink);
   color: var(--on-ink-error);
 }
 
-.lb-icon-button:hover,
+.lb-icon-button:hover:not(.lb-on),
 .lb-pill:hover:not(.lb-on):not(:disabled),
 .lb-segmented button:hover:not(.lb-on) {
   background: var(--cream-dim);
