@@ -11,6 +11,7 @@ export { compat, describeType, isAny, namesIn, undefinedNames, type Compat, type
 export * from './detail.ts';
 export * from './model.ts';
 export * from './viewModel/index.ts';
+export * from './viewModel/page.ts';
 export * from './layoutFile.ts';
 export * from './draftFile.ts';
 export { effectiveScope, type EffNode, type EffScope, type EffWire } from './viewModel/effective.ts';
