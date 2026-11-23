@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
-import type { NodeKind, ViewNode, ViewPort } from '@agentic-fbd/core';
+import type { NodeKind, PageView, ViewNode, ViewPort } from '@agentic-fbd/core';
 import { portY } from '../layout/sizes.ts';
 
 export interface NodeData extends Record<string, unknown> {
@@ -9,9 +9,14 @@ export interface NodeData extends Record<string, unknown> {
   highlighted: boolean;
   /** Change colors are shown only in the After view of a design. */
   showChanges: boolean;
+  /** The view of the page this node belongs to (set on the page canvas). */
+  viewKey?: string;
 }
 
 export type LogicFlowNode = Node<NodeData>;
+
+/** The frame of one view on the page canvas. */
+export type ViewFlowNode = Node<{ pageView: PageView; current: boolean; intent?: string; scope?: string }, 'view'>;
 
 export const KIND_ICON: Record<NodeKind, string> = {
   trigger: '⚡',
