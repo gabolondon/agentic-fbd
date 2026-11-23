@@ -47,7 +47,12 @@ export function buildPage(doc: LogicDoc, mode: ViewMode = 'after', options: { de
     for (const n of view.nodes) {
       if (n.type === 'box' && n.enterable && !n.unexplored) {
         const path = [...base, n.id];
-        visit({ key: viewKeyOf(doc, path, mode), kind: 'group', label: n.label, path, parent: self.key, opener: n.id, back: self.key, typeName: entry.typeName });
+        // Only a group that roots a view opens one (an empty group is drawn as a box but does
+        // not resolve), and no key is visited twice.
+        if (resolvePath(doc, path, mode).path.length !== path.length) continue;
+        const key = viewKeyOf(doc, path, mode);
+        if (views.some((v) => v.key === key)) continue;
+        visit({ key, kind: 'group', label: n.label, path, parent: self.key, opener: n.id, back: self.key, typeName: entry.typeName });
       } else if (n.kind === 'instance' && n.enterable) {
         const typeName = eff.byId.get(n.id)?.node.of;
         if (typeName === undefined || typesMet.has(typeName)) continue;

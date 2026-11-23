@@ -6,8 +6,10 @@ import {
   detailOf,
   effectiveScope,
   findOnPage,
+  normalizeLayout,
   refKey,
   viewForPath,
+  validate,
   viewKeyOf,
   type LogicDoc,
   type ViewMode,
@@ -147,4 +149,24 @@ test('findOnPage finds every node that some view shows', () => {
 test('refKey matches the form of risk refs', () => {
   expect(refKey('', 'save')).toBe('save');
   expect(refKey('OtherOption', 'save')).toBe('OtherOption/save');
+});
+
+test('an empty group is drawn but opens no view, in both modes', () => {
+  // A design where every child of `g` moves out of it in After: `g` is empty there, full in Before.
+  const emptied: LogicDoc = {
+    version: '0.2',
+    subject: { id: 'e', title: 'Flatten', intent: 'Moves two steps out of a group', mode: 'design', detail: 'story' },
+    nodes: [
+      { id: 'g', kind: 'group', label: 'Old steps' },
+      { id: 'a', kind: 'function', label: 'Step A', change: 'modified', before: { parent: 'g' } },
+      { id: 'b', kind: 'function', label: 'Step B', change: 'modified', before: { parent: 'g' } },
+    ],
+    wires: [{ id: 'w', from: 'a', to: 'b' }],
+  };
+  expect(validate(emptied).issues.filter((i) => i.level === 'error')).toEqual([]);
+  const after = buildPage(emptied, 'after');
+  expect(after.views[0]!.view.nodes.some((n) => n.id === 'g' && n.type === 'box')).toBe(true);
+  expect(after.views.map((v) => v.key)).toEqual(['']);
+  expect(buildPage(emptied, 'before').views.map((v) => v.key)).toEqual(['', 'g']);
+  expect(normalizeLayout({ version: '0.2', levels: { g: { a: { x: 1, y: 2 } } }, frames: {} }, emptied).levels).toEqual({ g: { a: { x: 1, y: 2 } } });
 });
